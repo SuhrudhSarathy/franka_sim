@@ -30,9 +30,11 @@ class HammerPolicy(ScriptedPolicy):
     nail. Each nail gets at most ``max_strikes`` strikes.
     """
 
-    def __init__(self, env, max_strikes: int = 4, strike_speed: float = 0.035, **kwargs):
+    def __init__(self, env, max_strikes: int = 4, strike_speed: float = 0.035, strike_overshoot: float = 0.005,
+                 **kwargs):
         super().__init__(env, **kwargs)
         self.max_strikes = max_strikes
+        self.strike_overshoot = strike_overshoot
         self.strike_speed = strike_speed
         self.success_depth = getattr(env.task, "success_depth", 0.75)
 
@@ -67,9 +69,10 @@ class HammerPolicy(ScriptedPolicy):
             if done:
                 mem["aim"] = target_idx
                 mem["strike_from"] = self.cmd_pos[i].copy()
-                mem["strike_dz"] = (nail[2] - obj.NAIL_TRAVEL - 0.01) - face[2]
+                mem["strike_dz"] = (nail[2] - obj.NAIL_TRAVEL - self.strike_overshoot) - face[2]
             return t, done
-        if stage == 5:  # strike: drive the face down past the nail's travel
+        if stage == 5:  # strike: drive the face down past the nail's travel (by strike_overshoot:
+            # more just presses the hammer into the board and pushes it up through the fingers)
             t = Target(mem["strike_from"] + mem["strike_dz"] * UP, yaw, CLOSED, speed=self.strike_speed)
             depth = obs["nail_depth"][i][mem["aim"]]
             return t, self.timer[i] >= 14 or depth >= 0.97

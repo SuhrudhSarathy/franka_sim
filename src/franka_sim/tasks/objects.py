@@ -40,6 +40,12 @@ HAMMER_HEAD_HALF = (0.022, 0.022, 0.07)
 HAMMER_HANDLE_Z = HAMMER_HEAD_HALF[2]  # handle height (above the floor) when the hammer rests on its head
 
 
+# The handle's grip: impacts and carrying made the hammer twist ~20 deg (about the finger axis) and
+# slide 1-2 cm in the fingers over a few strikes. High torsional friction stops the twist; higher
+# sliding friction and a stiffer contact (MuJoCo's friction stiffness scales with mu) cut the creep.
+HAMMER_GRIP = {**GRIP, "friction": [3.0, 1.0, 0.001], "solref": [0.004, 1]}
+
+
 def add_hammer(spec: mujoco.MjSpec, name: str = "hammer", pos=(0.45, -0.25, HAMMER_HANDLE_Z)) -> mujoco.MjsBody:
     """A T-shaped hammer: a handle along +x and a head at the +x end extending down (and up).
 
@@ -49,7 +55,7 @@ def add_hammer(spec: mujoco.MjSpec, name: str = "hammer", pos=(0.45, -0.25, HAMM
     hx = HAMMER_HANDLE_HALF[0]
     body = spec.worldbody.add_body(name=name, pos=list(pos))
     body.add_freejoint(name=f"{name}_joint")
-    body.add_geom(name=f"{name}_handle", type=BOX, size=list(HAMMER_HANDLE_HALF), rgba=WOOD, mass=0.08, **GRIP)
+    body.add_geom(name=f"{name}_handle", type=BOX, size=list(HAMMER_HANDLE_HALF), rgba=WOOD, mass=0.08, **HAMMER_GRIP)
     head_pos = [hx + HAMMER_HEAD_HALF[0], 0, 0]
     body.add_geom(name=f"{name}_head", type=BOX, size=list(HAMMER_HEAD_HALF), pos=head_pos, rgba=METAL,
                   mass=0.15, friction=[0.8, 0.005, 0.0001])

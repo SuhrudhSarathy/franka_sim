@@ -223,6 +223,12 @@ Scripts (`scripts/`):
   in scripts import `franka_sim` before `mujoco`. Without it, `mujoco.Renderer` fails with
   "an OpenGL platform library has not been loaded".
 - **numpy:** lerobot needs numpy < 2.3, so the pin is `numpy>=1.26`.
+- **Hammer slipping in the hand:** strikes twisted the hammer ~20° about the finger axis and slid it
+  1–2 cm through the fingers over a few nails. The handle has its own contact (`objects.HAMMER_GRIP`:
+  torsional friction 1.0, sliding 3, solref 0.004); the expert overshoots the nail by only 5 mm
+  (`strike_overshoot`), since pressing on the board pushed the handle up. Now ~1° and ~1 mm per nail.
+  A stronger gripper, `noslip_iterations` and softer head contacts did not help (friction stiffness
+  in MuJoCo scales with mu, not with grip force).
 - **Grasping:** the gripper needs the stiff servo in `robot.py` (kp 3000, 70 N). The Menagerie
   default squeezes about 4 N and the hammer slips. Gears are grasped on a hidden smooth disc,
   because polygon facets squeeze them out of the fingers.

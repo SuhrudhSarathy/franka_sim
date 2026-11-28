@@ -495,7 +495,7 @@ uv run python scripts/evaluate.py --policy my_pkg.policies:make --policy-kwargs 
 | task | kind | scripted expert success | expert steps (mean) | horizon |
 |---|---|---|---|---|
 | hammer_nails | single | 1.00 | 83 | 250 |
-| hammer_nails_long | long | 1.00 | 143 | 350 |
+| hammer_nails_long | long | 1.00 | 142 | 350 |
 | buttons | single | 1.00 | 33 | 100 |
 | buttons_long | long | 1.00 | 105 | 300 |
 | peg_insertion | single | 1.00 | 94 | 250 |
