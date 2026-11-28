@@ -49,7 +49,7 @@ def test_conditioning_options():
     env = franka_sim.make("hammer_nails", num_envs=3, seed=0)
     obs, info = env.reset(options={"target": 2})
     assert (info["cond_target"] == 2).all()
-    np.testing.assert_allclose(obs["target_onehot"], np.tile([0, 0, 1, 0], (3, 1)))
+    np.testing.assert_allclose(obs["target_onehot"], np.tile(np.eye(objects.MAX_NAILS)[2], (3, 1)))
     assert env.instructions()[0] == "pick up the hammer and hit the third nail from the left"
     obs, info = env.reset(env_ids=[1], options={"target": 0})
     assert info["cond_target"].tolist() == [2, 0, 2]
@@ -81,7 +81,8 @@ def test_press_button_with_gripper(backend):
 def test_nail_layout_randomized_and_ordered():
     env = franka_sim.make("hammer_nails", num_envs=3, seed=0)
     obs, _ = env.reset()
-    nails = obs["nail_pos"].reshape(3, -1, 3)
+    nails = obs["nail_pos"].reshape(3, -1, 3)[:, :4]
+    assert (obs["nail_pos"].reshape(3, -1, 3)[:, 4:] == 0).all()  # unused slots read as zeros
     # Different layouts across envs, not just a shifted copy of one row.
     rel = nails[..., :2] - nails[:, :1, :2]
     assert np.abs(rel[0] - rel[1]).max() > 0.01
@@ -91,6 +92,48 @@ def test_nail_layout_randomized_and_ordered():
     assert d.min() >= 0.075 - 1e-9
     obs2, _ = env.reset()
     assert np.abs(obs2["nail_pos"] - obs["nail_pos"]).max() > 0.01
+    env.close()
+
+
+def test_nail_count_range():
+    """A (lo, hi) range samples the nail count per episode; observations keep the max_nails layout."""
+    env = franka_sim.make("hammer_nails", num_envs=8, seed=0, task_kwargs={"num_nails": (1, 10)})
+    obs, info = env.reset()
+    counts = info["cond_num_nails"]
+    assert counts.shape == (8,) and ((counts >= 1) & (counts <= 10)).all() and len(set(counts.tolist())) > 1
+    assert (info["cond_target"] < counts).all()
+    assert obs["nail_pos"].shape == (8, 3 * objects.MAX_NAILS)
+    np.testing.assert_array_equal(obs["nail_active"].sum(1), counts)
+    np.testing.assert_array_equal(obs["num_nails"][:, 0], counts)
+    nails = obs["nail_pos"].reshape(8, -1, 3)
+    for i, c in enumerate(counts):
+        assert (nails[i, c:] == 0).all() and (np.abs(nails[i, :c, 2] - nails[i, 0, 2]) < 1e-6).all()
+        assert (np.diff(nails[i, :c, 1]) < 0).all()  # still sorted left to right
+    for _ in range(10):
+        _, _, _, _, info = env.step(np.zeros((8, env.action_dim)))
+    np.testing.assert_array_equal(info["num_nails"], counts)
+    assert not info["wrong_target"].any() and (info["num_steps"] == 1).all()
+
+    _, info = env.reset(options={"num_nails": 10, "target": 9})
+    assert (info["cond_num_nails"] == 10).all()
+    assert env.instructions()[0] == "pick up the hammer and hit the rightmost nail"
+    _, info = env.reset(options={"num_nails": 1})
+    assert env.instructions()[0] == "pick up the hammer and hit the nail"
+    with pytest.raises(ValueError):
+        env.reset(options={"num_nails": 3, "target": 5})
+    env.close()
+
+    env = franka_sim.make("hammer_nails_long", num_envs=4, seed=0, task_kwargs={"num_nails": (2, 6)})
+    _, info = env.reset()
+    for o, c in zip(info["cond_order"].tolist(), info["cond_num_nails"].tolist()):
+        assert len(o) == 6 and sorted(o[:c]) == list(range(c)) and o[c:] == [-1] * (6 - c)
+    _, info = env.reset(options={"order": [2, 0, 1]})
+    assert (info["cond_num_nails"] == 3).all()
+    qpos = env.sim.read("qpos")
+    qpos[:, env.task.nail_qadr[:3]] = -objects.NAIL_TRAVEL  # drive all 3 nails
+    env.sim.write("qpos", qpos)
+    ev = env.task.evaluate(env.sim)
+    assert ev.success.all() and (ev.info["progress"] == 3).all() and (ev.info["num_steps"] == 3).all()
     env.close()
 
 

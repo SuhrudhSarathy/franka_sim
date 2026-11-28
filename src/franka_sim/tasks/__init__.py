@@ -35,7 +35,7 @@ TASKS: dict[str, Callable[..., Task]] = {
 # a task or an expert.
 HORIZONS: dict[str, int] = {
     "reach": 100,
-    "hammer_nails": 200, "hammer_nails_long": 350,
+    "hammer_nails": 250, "hammer_nails_long": 350,
     "buttons": 100, "buttons_long": 300,
     "peg_insertion": 250, "peg_insertion_long": 700,
     "gear_assembly": 250, "gear_assembly_long": 1000,

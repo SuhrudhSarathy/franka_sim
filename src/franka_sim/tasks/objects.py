@@ -70,12 +70,15 @@ def add_hammer_rest(spec: mujoco.MjSpec, name: str = "hammer_rest") -> mujoco.Mj
 NAIL_SHAFT = (0.005, 0.03)  # radius, half length
 NAIL_HEAD = (0.014, 0.004)  # radius, half height
 NAIL_TRAVEL = 0.04  # how far a nail can be driven
-BOARD_HALF = (0.10, 0.17, 0.02)
-NAIL_REGION_HALF = (0.075, 0.145)  # nails are placed within this (x, y) half extent of the board centre
+BOARD_HALF = (0.13, 0.23, 0.02)  # sized for up to MAX_NAILS nails ~7.5 cm apart
+NAIL_REGION_HALF = (0.105, 0.205)  # nails are placed within this (x, y) half extent of the board centre
+MAX_NAILS = 10  # nail slots built into the scene; an episode uses any number of them
+# Unused nail slots are parked under the floor (their contacts with the world body are excluded).
+NAIL_PARK_Z = -0.5
 NAIL_HEAD_RGBA = (0.72, 0.74, 0.78, 1.0)
 
 
-def add_nail_board(spec: mujoco.MjSpec, num_nails: int = 4, name: str = "board",
+def add_nail_board(spec: mujoco.MjSpec, num_nails: int = MAX_NAILS, name: str = "board",
                    pos=(0.58, 0.07, BOARD_HALF[2]), frictionloss: float = 6.0) -> mujoco.MjsBody:
     """A wooden board with ``num_nails`` identical nails, each on a vertical slide joint.
 
@@ -83,7 +86,8 @@ def add_nail_board(spec: mujoco.MjSpec, num_nails: int = 4, name: str = "board",
     position of each nail on it can be randomized per world (see ``HammerNailsTask.reset``).
     Socket ``nail{i}_base`` sits on the board's top face; nail ``nail{i}`` hangs off it with joint
     ``nail{i}_joint``: 0 when sticking up, ``-NAIL_TRAVEL`` when fully driven in. Joint friction means
-    it takes a real push (a hammer blow) to drive a nail.
+    it takes a real push (a hammer blow) to drive a nail. Nails never touch world geoms (the
+    floor), so unused slots can be parked under the floor (``NAIL_PARK_Z``).
     """
     board = spec.worldbody.add_body(name=name, mocap=True, pos=list(pos))
     board.add_geom(name=f"{name}_geom", type=BOX, size=list(BOARD_HALF), rgba=DARK_WOOD)
@@ -105,6 +109,7 @@ def add_nail_board(spec: mujoco.MjSpec, num_nails: int = 4, name: str = "board",
         nail.add_geom(name=f"nail{i}_head", type=CYL, size=[NAIL_HEAD[0], NAIL_HEAD[1], 0],
                       pos=[0, 0, NAIL_HEAD[1]], rgba=NAIL_HEAD_RGBA, mass=0.01)
         nail.add_site(name=f"nail{i}_top", pos=[0, 0, 2 * NAIL_HEAD[1]], size=[0.004, 0, 0], rgba=[0, 0, 0, 0])
+        spec.add_exclude(bodyname1="world", bodyname2=f"nail{i}")
     return board
 
 

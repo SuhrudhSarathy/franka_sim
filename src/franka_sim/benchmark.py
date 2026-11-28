@@ -56,9 +56,21 @@ SUITE: dict[str, tuple[str, int]] = {
 ROBOT_KEYS = ("joint_pos", "joint_vel", "gripper_width", "ee_pos", "ee_quat")
 
 
-def episode_options(task: str, k: int) -> dict:
-    """Reset options of evaluation episode ``k``: balanced targets for single tasks."""
+def episode_options(task: str, k: int, count_range: tuple[int, int] | None = None) -> dict:
+    """Reset options of evaluation episode ``k``: balanced targets for single tasks.
+
+    With ``count_range`` (a task whose number of targets varies per episode, e.g. hammer_nails with
+    ``num_nails=(1, 10)``), episodes cycle through the counts, and single tasks through the targets
+    of each count."""
     kind, n = SUITE.get(task, ("single", 0))
+    if count_range is not None and count_range[0] < count_range[1]:
+        lo, hi = count_range
+        span = hi - lo + 1
+        count = lo + k % span
+        opts = {"num_nails": count}
+        if kind == "single":
+            opts["target"] = (k // span) % count
+        return opts
     return {"target": k % n} if kind == "single" and n else {}
 
 
@@ -72,6 +84,7 @@ class EvalResult:
     mean_progress: float  # fraction of sub-goals done at the end of the episode
     mean_success_steps: float | None  # steps to success, over successful episodes
     per_target_success: dict[int, float] = field(default_factory=dict)  # single tasks
+    per_count_success: dict[int, float] = field(default_factory=dict)  # tasks with a varying target count
     seconds: float = 0.0
 
     def to_dict(self) -> dict:
@@ -103,14 +116,19 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
              seed: int = EVAL_SEED, obs_mode: str = "vision", cameras=("front", "wrist"),
              image_size: tuple[int, int] = (256, 256), mask_camera: str | None = None,
              action_mode: str = "joint_pos", backend: str = "cpu", max_episode_steps: int | None = None,
-             progress: Callable[[str], None] | None = None) -> EvalResult:
-    """Roll out a policy on ``episodes`` fixed evaluation episodes of ``task`` and score it."""
+             task_kwargs: dict | None = None, progress: Callable[[str], None] | None = None) -> EvalResult:
+    """Roll out a policy on ``episodes`` fixed evaluation episodes of ``task`` and score it.
+
+    ``task_kwargs`` override the task's defaults, e.g. ``{"num_nails": (1, 10)}`` to test count
+    extrapolation on hammer_nails."""
     t0 = time.time()
     kind = SUITE.get(task, ("single", 0))[0]
     num_envs = min(num_envs, episodes)
     env = franka_sim.make(task, num_envs=num_envs, backend=backend, action_mode=action_mode,
-                          cameras=cameras, image_size=image_size, max_episode_steps=max_episode_steps)
+                          cameras=cameras, image_size=image_size, max_episode_steps=max_episode_steps,
+                          task_kwargs=task_kwargs or {})
     num_steps = env.task.num_steps
+    count_range = getattr(env.task, "nail_range", None)
     policy = policy_factory(env)
 
     def augment(raw: dict) -> dict:
@@ -125,7 +143,7 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
         k = next_episode
         next_episode += 1
         slot_episode[i] = k
-        raw, _ = env.reset(seed=seed + k, env_ids=[i], options=episode_options(task, k))
+        raw, _ = env.reset(seed=seed + k, env_ids=[i], options=episode_options(task, k, count_range))
         return raw
 
     raw = None
@@ -139,6 +157,7 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
     prog = np.zeros(episodes)
     steps = np.zeros(episodes, dtype=np.int64)
     targets = np.full(episodes, -1)
+    counts = np.full(episodes, -1)
     ep_wrong = np.zeros(num_envs, dtype=bool)
     finished = 0
     while finished < episodes:
@@ -151,10 +170,13 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
             k = slot_episode[i]
             success[k] = bool(info["success"][i]) and not ep_wrong[i]
             wrong[k] = ep_wrong[i]
-            prog[k] = float(info["progress"][i]) / num_steps
+            ep_steps = info["num_steps"][i] if "num_steps" in info else num_steps  # per-episode count
+            prog[k] = float(info["progress"][i]) / ep_steps
             steps[k] = info["elapsed_steps"][i]
             if "cond_target" in info:
                 targets[k] = int(np.ravel(info["cond_target"][i])[0])
+            if "cond_num_nails" in info:
+                counts[k] = int(info["cond_num_nails"][i])
             finished += 1
             ep_wrong[i] = False
             if next_episode < episodes:
@@ -170,10 +192,13 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
     env.close()
 
     per_target = {int(t): float(success[targets == t].mean()) for t in np.unique(targets[targets >= 0])}
+    per_count = {}
+    if count_range is not None and count_range[0] < count_range[1]:
+        per_count = {int(c): float(success[counts == c].mean()) for c in np.unique(counts[counts >= 0])}
     return EvalResult(task=task, kind=kind, episodes=episodes, success_rate=float(success.mean()),
                       wrong_target_rate=float(wrong.mean()), mean_progress=float(prog.mean()),
                       mean_success_steps=float(steps[success].mean()) if success.any() else None,
-                      per_target_success=per_target, seconds=round(time.time() - t0, 1))
+                      per_target_success=per_target, per_count_success=per_count, seconds=round(time.time() - t0, 1))
 
 
 def scripted_factory(noise: float = 0.0, seed: int = 0) -> Callable:

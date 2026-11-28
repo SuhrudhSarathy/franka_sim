@@ -263,7 +263,7 @@ for every target in the scene, in any order, which tests long-horizon completion
 
 | family | objects | single variant (`cond_target`) | long variant (`cond_order`) |
 |---|---|---|---|
-| `hammer_nails` | hammer on a stand; board with 4 identical nails at random positions, on friction slide joints | drive the target nail ≥ 75 % (0 = furthest to the robot's left), no other nail > 25 % | `hammer_nails_long`: drive all 4 nails |
+| `hammer_nails` | hammer on a stand; board with 4 identical nails (1–10 with `num_nails`) at random positions, on friction slide joints | drive the target nail ≥ 75 % (0 = furthest to the robot's left), no other nail > 25 % | `hammer_nails_long`: drive all the nails |
 | `buttons` | panel with 4 colored spring-loaded buttons | press the target button | `buttons_long`: press all 4 |
 | `peg_insertion` | 3 colored square pegs, receptacle with 3 matching holes (5 mm clearance) | seat the target peg | `peg_insertion_long`: seat all 3 |
 | `gear_assembly` | 3 spur gears (small / medium / large) lying flat; plate with 3 shafts (3 mm bore clearance) spaced so the gears mesh | put the target gear on its shaft | `gear_assembly_long`: all 3 gears |
@@ -278,9 +278,25 @@ for every target in the scene, in any order, which tests long-horizon completion
   the scripted expert follows it, so recorded demos vary in order. Success ignores the order, and
   the instruction does not mention it ("pick up the hammer and hit all the nails").
 * **Progress.** `info["progress"]` counts the sub-goals done so far, from 0 to
-  `env.task.num_steps`.
+  `env.task.num_steps` (or to the episode's `info["num_steps"]` when a task reports one).
 * **Horizons.** `franka_sim.tasks.HORIZONS` sets each episode limit to 2× the longest of 64
   scripted demos.
+* **Nail count.** The board has 10 nail slots. `task_kwargs={"num_nails": 6}` fixes the count;
+  `{"num_nails": (2, 6)}` samples it uniformly per episode, and `env.reset(options={"num_nails": 3})`
+  fixes it for one reset. Unused slots are parked out of sight under the floor. The count is
+  reported as `info["cond_num_nails"]` (recorded as `cond/num_nails`, exported as
+  `cond.num_nails`), as the observation `num_nails`, and as `info["num_nails"]` on every step.
+  Observations always have 10 slots (`nail_pos`, `nail_depth`, `target_onehot`, plus a
+  `nail_active` mask; unused slots read as zeros), so data from any range shares one layout. In
+  `hammer_nails_long`, `cond_order` is padded with -1 to the largest count of the range, and
+  `info["num_steps"]` gives each episode's number of nails. A typical extrapolation split:
+  ```sh
+  uv run python scripts/record_demos.py --task hammer_nails --task-kwargs 'num_nails=(2,6)' --condition balanced
+  uv run python scripts/evaluate.py --tasks hammer_nails hammer_nails_long --task-kwargs 'num_nails=(1,10)' --policy ...
+  ```
+  With a range, `--condition balanced` and the benchmark cycle through the counts (and through the
+  targets of each count), and `evaluate` reports `per_count_success`. Ranges use the task's own
+  horizon (300 steps single, 150 + 60 × the largest count long), not `HORIZONS`.
 * **Other modes.** Ordered sequences are still available as task options: `buttons` with
   `sequence_length=2`, and `kitting` with `mode="subset"`. They are not part of the benchmark.
 
@@ -472,14 +488,14 @@ uv run python scripts/evaluate.py --policy my_pkg.policies:make --policy-kwargs 
     as a failure.
   - `mean_progress`: the fraction of sub-goals done, the main long-horizon signal.
   - `mean_success_steps`.
-  - `per_target_success`.
+  - `per_target_success`, and `per_count_success` when the nail count varies.
 
   Everything is written to `results/eval.json`.
 
 | task | kind | scripted expert success | expert steps (mean) | horizon |
 |---|---|---|---|---|
-| hammer_nails | single | 1.00 | 79 | 200 |
-| hammer_nails_long | long | 1.00 | 132 | 350 |
+| hammer_nails | single | 1.00 | 83 | 250 |
+| hammer_nails_long | long | 1.00 | 143 | 350 |
 | buttons | single | 1.00 | 33 | 100 |
 | buttons_long | long | 1.00 | 105 | 300 |
 | peg_insertion | single | 1.00 | 94 | 250 |

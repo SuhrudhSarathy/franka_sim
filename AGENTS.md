@@ -95,6 +95,12 @@ Scripts (`scripts/`):
   - `targets`: ordered subset mode (insertion `mode="subset"`).
   - `sequence`: ordered button sequences.
   - `goal_pos`: reach.
+  - `num_nails`: hammer, the episode's nail count. `num_nails` is an int or an inclusive `(lo, hi)`
+    range sampled per episode (e.g. train on 2–6, evaluate on 1–10). The scene always builds
+    `objects.MAX_NAILS` = 10 slots; unused ones are parked at `NAIL_PARK_Z` under the floor (nail↔world
+    contacts are excluded) and read as zeros in observations, which are always sized 10. Long
+    `order` is padded with -1; per-episode sub-goal counts are `info["num_steps"]`, which the
+    benchmark divides progress by.
   - Reset options use the same keys, e.g. `env.reset(options={"target": 2})`.
 - Every task's `step` info has `success`, `progress` (sub-goals done, 0..`task.num_steps`) and
   `wrong_target`. A wrong target must also make `success` false; the benchmark ends the episode on
@@ -256,6 +262,8 @@ Scripts (`scripts/`):
 ## Project status (2026-11-14)
 
 Done:
+- **Variable nail count (2026-11-28):** board enlarged for 1–10 nails, `num_nails` ranges, per-count
+  benchmark balancing and `per_count_success`. Expert at 1.00 for every count 1–10 (single and long).
 - **Tasks:** single and long variants for hammer, buttons, pegs, gears and kitting, plus PCB
   (single only) and reach (smoke test).
 - **Metrics and horizons:** `progress` and `wrong_target` on every task; measured horizons.

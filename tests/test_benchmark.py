@@ -10,6 +10,10 @@ def test_suite_is_registered():
     assert set(SUITE) <= set(TASKS)
     assert episode_options("hammer_nails", 5) == {"target": 1}
     assert episode_options("hammer_nails_long", 5) == {}
+    # varying nail counts: cycle the counts, then the targets of each count
+    assert episode_options("hammer_nails", 3, (1, 10)) == {"num_nails": 4, "target": 0}
+    assert episode_options("hammer_nails", 13, (1, 10)) == {"num_nails": 4, "target": 1}
+    assert episode_options("hammer_nails_long", 3, (2, 6)) == {"num_nails": 5}
 
 
 class _Idle:
@@ -51,7 +55,9 @@ def test_scripted_expert_and_misled_expert():
             self.p = make_policy(env)
 
         def _shift(self, obs):
-            return {**obs, "target_onehot": np.roll(obs["target_onehot"], 1, axis=1)}
+            onehot = obs["target_onehot"].copy()
+            onehot[:, :4] = np.roll(onehot[:, :4], 1, axis=1)  # within the 4 nails in use
+            return {**obs, "target_onehot": onehot}
 
         def reset(self, env_ids, obs):
             self.p.reset(env_ids, self._shift(obs))

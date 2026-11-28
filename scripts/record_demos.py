@@ -5,6 +5,10 @@ Examples:
     uv run python scripts/record_demos.py --task hammer_nails --episodes 40 --condition balanced \
         --cameras front wrist --out data/hammer.hdf5
 
+    # 2-6 nails per episode, balanced over the counts and the targets of each count
+    uv run python scripts/record_demos.py --task hammer_nails --task-kwargs 'num_nails=(2,6)' \
+        --episodes 100 --condition balanced
+
     # Only episodes that hit the third nail from the left (index 2)
     uv run python scripts/record_demos.py --task hammer_nails --episodes 10 --condition target=2
 
@@ -60,7 +64,13 @@ def main():
     policy = make_policy(env, noise=args.noise, seed=args.seed)
 
     conditions = None
-    if args.condition == "balanced":
+    count_range = getattr(env.task, "nail_range", (1, 1))
+    if args.condition == "balanced" and count_range[0] < count_range[1]:
+        # varying nail count: cycle through the counts (and the targets of each count)
+        from franka_sim.benchmark import episode_options
+
+        conditions = lambda k: episode_options(args.task, k, count_range)  # noqa: E731
+    elif args.condition == "balanced":
         n_choices = next(getattr(env.task, a) for a in ("num_nails", "num_pegs", "num_buttons")
                          if hasattr(env.task, a))
         if args.task == "buttons" and getattr(env.task, "sequence_length", 1) > 1:
