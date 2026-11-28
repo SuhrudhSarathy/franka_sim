@@ -161,7 +161,7 @@ class SimRobot:
         action, mode = self._next_action()
         self._advance(action, mode)
 
-    def step(self, action, mode: str = "ee_pose", source: str = "api") -> dict:
+    def step(self, action, mode: str = "delta_ee_pose", source: str = "api") -> dict:
         """Lockstep: apply ``action`` for exactly one control period and return the transition."""
         self.command(action, mode, source)
         self.tick()

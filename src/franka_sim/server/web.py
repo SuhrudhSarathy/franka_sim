@@ -36,12 +36,12 @@ def create_app(server: RobotServer) -> FastAPI:
         if op == "observe":
             return await server.acall(robot.observation, **obs_args(msg))
         if op == "act":
-            await server.acall(robot.command, msg["action"], msg.get("mode", "ee_pose"), msg.get("source", "model"))
+            await server.acall(robot.command, msg["action"], msg.get("mode", "delta_ee_pose"), msg.get("source", "model"))
             return None
         if op == "stop":
             return await server.acall(robot.stop)
         if op == "step":
-            return await server.acall(server.lockstep, msg["action"], msg.get("mode", "ee_pose"),
+            return await server.acall(server.lockstep, msg["action"], msg.get("mode", "delta_ee_pose"),
                                       source=msg.get("source", "model"), **obs_args(msg))
         if op == "reset":
             return await server.acall(server.reset, msg.get("seed"), msg.get("options"), msg.get("task"),

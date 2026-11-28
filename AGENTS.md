@@ -264,6 +264,11 @@ Scripts (`scripts/`):
   keys). Pick the policy's action space at export (`--action`), not by changing the expert.
   `test_recorded_delta_ee_pose_replays_the_demo` checks that the deltas replay the demo exactly.
   Recordings made before 2026-11-15 lack `delta_ee_pose`; the exporter drops the column for them.
+- **Default action space (2026-11-28): `delta_ee_pose`** for learners everywhere: `FrankaEnv`,
+  `evaluate` / `--action-mode`, `convert` / `--action` (export and `build_datasets.py`), `BCDataset`
+  (`action_key="commands/delta_ee_pose"`), `dagger.py --action-mode`, and `RobotClient.act/step`.
+  The scripted experts still run in `ee_pose`. `BCDataset` pads delta chunks past an episode's end
+  with zero motion, not with the last delta.
 
 ## Project status (2026-11-14)
 

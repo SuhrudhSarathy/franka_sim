@@ -133,7 +133,7 @@ def main() -> None:
     common.add_argument("--policy", default=None,
                         help="learner: module.path:factory or remote:ws://host:port (none: expert/teleop only)")
     common.add_argument("--policy-kwargs", default="{}")
-    common.add_argument("--action-mode", default="joint_pos", help="the learner's action mode (and of `actions`)")
+    common.add_argument("--action-mode", default="delta_ee_pose", help="the learner's action mode (and of `actions`)")
     common.add_argument("--obs-mode", default="vision", choices=["vision", "privileged"])
     common.add_argument("--cameras", nargs="*", default=[], help="cameras in the learner's observations")
     common.add_argument("--image-size", nargs=2, type=int, default=[256, 256])

@@ -10,8 +10,8 @@ Per frame the dataset holds:
   observation of the task, flattened in a fixed order; names are listed in ``meta/info.json``).
 * ``observation.images.<camera>``: RGB video per camera. Images are re-rendered from the recorded
   simulator states, so any camera and resolution can be exported from a states-only recording.
-* ``action``: the command in the chosen representation, ``joint_pos`` (8: 7 joint targets + gripper
-  closure), ``ee_pose`` (8: xyz + wxyz quaternion + gripper closure) or ``delta_ee_pose`` (7: dxyz +
+* ``action``: the command in the chosen representation, ``delta_ee_pose`` by default (see below),
+  ``joint_pos`` (8: 7 joint targets + gripper closure), ``ee_pose`` (8: xyz + wxyz quaternion + gripper closure) or ``delta_ee_pose`` (7: dxyz +
   world-frame rotation vector about the gripper tip + gripper closure; executed in the env's
   ``delta_ee_pose`` mode from the recorded state it reproduces the recorded command exactly).
 * ``action.joint_pos`` / ``action.ee_pose`` / ``action.delta_ee_pose``: every representation, whichever
@@ -190,7 +190,7 @@ def _count(paths: Sequence[Path], only_success: bool) -> tuple[int, int]:
 
 def convert(hdf5_paths: Sequence[str | Path], repo_id: str, root: str | Path, *,
             cameras: Sequence[str] = ("front", "wrist"), image_size: tuple[int, int] = (256, 256),
-            action: str = "joint_pos", labels: str = "executed", use_videos: bool = True, only_success: bool = True,
+            action: str = "delta_ee_pose", labels: str = "executed", use_videos: bool = True, only_success: bool = True,
             mask_camera: str | None = "top", encoder_preset: int | None = 10,
             progress: Callable[[str], None] | None = print, bar: bool | dict = False):
     """Write every (successful) episode of ``hdf5_paths`` into a new LeRobot dataset at ``root``.

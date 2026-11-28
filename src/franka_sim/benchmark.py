@@ -115,7 +115,7 @@ def policy_observation(env, raw: dict, obs_mode: str = "vision", mask_camera: st
 def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_envs: int = 10,
              seed: int = EVAL_SEED, obs_mode: str = "vision", cameras=("front", "wrist"),
              image_size: tuple[int, int] = (256, 256), mask_camera: str | None = None,
-             action_mode: str = "joint_pos", backend: str = "cpu", max_episode_steps: int | None = None,
+             action_mode: str = "delta_ee_pose", backend: str = "cpu", max_episode_steps: int | None = None,
              task_kwargs: dict | None = None, progress: Callable[[str], None] | None = None) -> EvalResult:
     """Roll out a policy on ``episodes`` fixed evaluation episodes of ``task`` and score it.
 

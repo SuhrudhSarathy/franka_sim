@@ -25,11 +25,11 @@ def test_convert_to_lerobot(tmp_path):
     ds = LeRobotDataset("local/franka_sim_test", root=root)
     item = ds[5]
     assert item["observation.state"].shape == (8,)
-    assert item["action"].shape == (8,)
+    assert item["action"].shape == (7,)  # default: delta_ee_pose + gripper
     assert item["observation.images.wrist"].shape == (3, 64, 64)
     assert item["task"].startswith("insert the card into the")
-    np.testing.assert_allclose(item["action"].numpy(), item["action.joint_pos"].numpy())
-    assert item["action.delta_ee_pose"].shape == (7,)
+    np.testing.assert_allclose(item["action"].numpy(), item["action.delta_ee_pose"].numpy())
+    assert item["action.joint_pos"].shape == (8,)
     targets = {int(ds[i]["cond.target"]) for i in (0, ds.num_frames - 1)}
     assert targets == {0, 1}
     mask = item["observation.images.target_mask"]
@@ -52,7 +52,7 @@ def test_convert_dagger_rounds(tmp_path):
     env.close()
     files = [tmp_path / "r0.hdf5", tmp_path / "r1.hdf5"]
     ds = convert(files, "local/dagger", tmp_path / "lr", cameras=(), mask_camera=None, labels="expert",
-                 only_success=False, progress=None)
+                 action="joint_pos", only_success=False, progress=None)
     ds = LeRobotDataset("local/dagger", root=tmp_path / "lr")
     item = ds[3]
     for key in ("dagger.actor", "dagger.intervention", "expert.joint_pos", "expert.ee_pose", "expert.delta_ee_pose"):

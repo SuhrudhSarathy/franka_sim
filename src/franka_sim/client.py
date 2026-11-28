@@ -87,7 +87,7 @@ class RobotClient:
         """The current observation (a dict of numpy arrays plus ``instruction``)."""
         return self._call("observe", **self._obs_kwargs(cameras, image_size, privileged))
 
-    def act(self, action, mode: str = "ee_pose") -> None:
+    def act(self, action, mode: str = "delta_ee_pose") -> None:
         """Real-time command (see ``SimRobot``): absolute targets are held, ``joint_vel`` stops after
         the server's watchdog, deltas are applied once. The last value is the gripper closure."""
         self._call("act", action=np.asarray(action, dtype=np.float64), mode=mode)
@@ -96,7 +96,7 @@ class RobotClient:
         """Cancel the command in force; the arm holds its commanded configuration."""
         self._call("stop")
 
-    def step(self, action, mode: str = "ee_pose", cameras=None, image_size=None, privileged=None):
+    def step(self, action, mode: str = "delta_ee_pose", cameras=None, image_size=None, privileged=None):
         """Lockstep (paused server): apply ``action`` for one control period.
 
         Returns ``obs, reward, terminated, truncated, info`` like a Gymnasium env.

@@ -27,7 +27,7 @@ DATASETS = {name: (name, {}, n or None) for name, (_kind, n) in SUITE.items()}
 
 
 def build(name: str, episodes: int, namespace: str, cameras: list[str], image_size: tuple[int, int],
-          num_envs: int, seed: int, overwrite: bool, action: str = "joint_pos", hdf5_dir: str = "data",
+          num_envs: int, seed: int, overwrite: bool, action: str = "delta_ee_pose", hdf5_dir: str = "data",
           lerobot_dir: str = "lerobot_data", slots=None) -> dict:
     import shutil
 
@@ -48,7 +48,7 @@ def build(name: str, episodes: int, namespace: str, cameras: list[str], image_si
 
 
 def _build(name, task, task_kwargs, balanced, h5, root, episodes, namespace, cameras, image_size, num_envs,
-           seed, slot, action="joint_pos") -> dict:
+           seed, slot, action="delta_ee_pose") -> dict:
     import franka_sim
     from franka_sim.lerobot_export import convert
     from franka_sim.policies import make_policy
@@ -81,7 +81,7 @@ def main():
     p.add_argument("--jobs", type=int, default=3, help="datasets built in parallel")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--overwrite", action="store_true")
-    p.add_argument("--action", default="joint_pos", choices=["joint_pos", "ee_pose", "delta_ee_pose"],
+    p.add_argument("--action", default="delta_ee_pose", choices=["joint_pos", "ee_pose", "delta_ee_pose"],
                    help="representation stored as `action` (all three are always in action.*)")
     p.add_argument("--hdf5-dir", default="data", help="where the recorded HDF5 demos go")
     p.add_argument("--lerobot-dir", default="lerobot_data", help="where the LeRobot datasets go")

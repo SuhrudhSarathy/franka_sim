@@ -50,7 +50,7 @@ def main():
     p.add_argument("--cameras", nargs="*", default=None, help="default: none for scripted, front wrist otherwise")
     p.add_argument("--image-size", nargs=2, type=int, default=[256, 256])
     p.add_argument("--mask-camera", default=None, help="add obs['target_mask'] rendered from this camera")
-    p.add_argument("--action-mode", default=None, help="default: ee_pose for scripted, joint_pos otherwise")
+    p.add_argument("--action-mode", default=None, help="default: ee_pose for scripted, delta_ee_pose otherwise")
     p.add_argument("--backend", default="cpu")
     p.add_argument("--task-kwargs", nargs="*", default=[], metavar="KEY=VALUE",
                    help="task overrides (Python literals), e.g. num_nails=(1,10)")
@@ -69,7 +69,7 @@ def main():
     factory = load_factory(args.policy, json.loads(args.policy_kwargs))
     obs_mode = args.obs_mode or ("privileged" if scripted else "vision")
     cameras = args.cameras if args.cameras is not None else ([] if scripted else ["front", "wrist"])
-    action_mode = args.action_mode or ("ee_pose" if scripted else "joint_pos")
+    action_mode = args.action_mode or ("ee_pose" if scripted else "delta_ee_pose")
 
     results = []
     print(f"{'task':<22}{'kind':<8}{'success':>9}{'wrong':>8}{'progress':>10}{'steps':>8}  per-target success")

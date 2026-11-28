@@ -401,7 +401,7 @@ learn to predict deltas from the expert demos directly. Each delta is relative t
 from franka_sim.dataset import BCDataset
 
 ds = BCDataset("data/hammer.hdf5", obs_keys=["joint_pos", "gripper_width", "rgb_wrist", "target_onehot"],
-               obs_horizon=2, action_horizon=16, action_key="commands/joint_pos")
+               obs_horizon=2, action_horizon=16)  # actions: delta_ee_pose + gripper (the default)
 sample = ds[0]   # {"obs/rgb_wrist": (2,128,128,3) uint8, "actions": (16, 8), "cond/target": (), ...}
 # works directly with torch.utils.data.DataLoader; ds.stats() gives normalization statistics
 ```
@@ -432,7 +432,7 @@ uv run --extra lerobot python scripts/to_lerobot.py --push --repo-id <hf-user>/f
 | `observation.environment_state` | task-specific | privileged object state; names in `meta/info.json` |
 | `observation.images.{front,wrist}` | 256×256×3 video | re-rendered from the recorded simulator states |
 | `observation.images.target_mask` | 256×256×3 PNG | binary mask (0/255) of the target entity from the top camera; single-target tasks only |
-| `action` | 8 / 7 | joint position targets + gripper closure (`--action ee_pose` for xyz+quat+gripper, `--action delta_ee_pose` for dxyz + rotation vector + gripper); with `--labels expert`, the scripted expert's labels |
+| `action` | 7 / 8 | by default `delta_ee_pose`: dxyz + world-frame rotation vector about the gripper tip + gripper closure (`--action joint_pos` for 7 joint targets + gripper, `--action ee_pose` for xyz+quat+gripper); with `--labels expert`, the scripted expert's labels |
 | `action.joint_pos`, `action.ee_pose`, `action.delta_ee_pose` | 8, 8, 7 | every representation of what was executed (`delta_ee_pose` only in recordings that have it) |
 | `dagger.actor` | 1 | DAgger files only: who acted, 0 learner / 1 human / 2 scripted expert (plain demos in the same dataset count as 2) |
 | `dagger.intervention` | 1 | DAgger files only: a human was in control (mask the loss with it for HG-DAgger) |
@@ -480,7 +480,7 @@ uv run python scripts/evaluate.py --policy my_pkg.policies:make --policy-kwargs 
 * **What the policy sees.** In the default `vision` mode, a policy gets robot proprioception
   (`joint_pos`, `joint_vel`, `gripper_width`, `ee_pos`, `ee_quat`), `rgb_<camera>`, `instruction`,
   and with `--mask-camera` also `target_mask`. `privileged` mode adds the simulator's object state,
-  which is only for oracle baselines. Actions default to `joint_pos`; pass `--action-mode` to change
+  which is only for oracle baselines. Actions default to `delta_ee_pose`; pass `--action-mode` to change
   it.
 * **Metrics per task.**
   - `success_rate`.

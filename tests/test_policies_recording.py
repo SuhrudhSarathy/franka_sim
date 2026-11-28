@@ -99,6 +99,11 @@ def test_bc_dataset_windows(tmp_path):
     assert ds.stats()["actions"]["mean"].shape == (8,)
     assert ds.instruction(0).startswith("press the")
 
+    delta = BCDataset(path, obs_horizon=1, action_horizon=8)  # default: delta_ee_pose + gripper
+    end = delta[len(delta) - 1]
+    assert end["actions"].shape == (8, 7)
+    assert (end["actions"][1:, :6] == 0).all() and (end["actions"][1:, 6] == end["actions"][0, 6]).all()
+
 
 @pytest.mark.parametrize("task", ["hammer_nails", "gear_assembly"])
 def test_recorded_delta_ee_pose_replays_the_demo(tmp_path, task):

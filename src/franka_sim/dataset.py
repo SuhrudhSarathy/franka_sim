@@ -21,19 +21,29 @@ class BCDataset:
     Args:
         path: HDF5 file written by ``DemoWriter``.
         obs_keys: observation keys to include (default: all). Images stay uint8 ``(T, H, W, 3)``.
-        action_key: ``"actions"`` (the env action), or ``"commands/joint_pos"`` / ``"commands/ee_pose"`` /
-            ``"commands/delta_ee_pose"``
-            to train on another action representation (the gripper is appended as the last dim).
+        action_key: ``"commands/delta_ee_pose"`` (default), ``"commands/joint_pos"`` or
+            ``"commands/ee_pose"`` (the gripper is appended as the last dim), or ``"actions"`` (what
+            was sent to the env, in the recording's ``action_mode``). Windows that run past the end
+            of an episode repeat the last absolute action; delta actions are padded with zero motion
+            (and the last gripper value) instead.
         obs_horizon / action_horizon: window lengths.
         cond_keys: conditioning variables to include under ``cond/<key>`` (default: all).
         only_success: skip failed episodes.
     """
 
-    def __init__(self, path: str | Path, obs_keys=None, action_key: str = "actions", obs_horizon: int = 1,
+    def __init__(self, path: str | Path, obs_keys=None, action_key: str = "commands/delta_ee_pose", obs_horizon: int = 1,
                  action_horizon: int = 1, cond_keys=None, only_success: bool = True):
         self.obs_horizon = obs_horizon
         self.action_horizon = action_horizon
         self.episodes = []
+        if action_key == "actions":
+            import h5py
+
+            with h5py.File(path, "r") as f:
+                mode = str(f["data"].attrs.get("action_mode", ""))
+            self.delta = mode in ("delta_ee_pose", "ee_delta", "joint_delta")
+        else:
+            self.delta = "delta" in action_key
         self.instructions = []
         index = []
         for ep in iter_episodes(path, only_success=only_success):
@@ -62,8 +72,13 @@ class BCDataset:
         obs_t = np.clip(np.arange(t - self.obs_horizon + 1, t + 1), 0, T - 1)
         act_t = np.clip(np.arange(t, t + self.action_horizon), 0, T - 1)
         sample = {f"obs/{k}": v[obs_t] for k, v in ep["obs"].items()}
-        sample["actions"] = ep["actions"][act_t]
-        sample["action_pad_mask"] = (np.arange(t, t + self.action_horizon) < T)
+        valid = np.arange(t, t + self.action_horizon) < T
+        actions = ep["actions"][act_t]
+        if self.delta and not valid.all():
+            actions = actions.copy()
+            actions[~valid, :-1] = 0.0  # past the end: hold still (gripper keeps its last value)
+        sample["actions"] = actions
+        sample["action_pad_mask"] = valid
         sample.update({f"cond/{k}": np.asarray(v) for k, v in ep["cond"].items()})
         sample["episode"] = e
         return sample
