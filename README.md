@@ -526,27 +526,90 @@ uv run python -m franka_sim.suite run suites/hammer_counts.yaml --policy savanna
   * `entries/<entry>/videos/episode_<k>_seed<seed>_<success|fail>.mp4` is every episode; pass
     `--no-videos` to skip them.
 
-#### Comparing runs in the browser
+### Comparing runs in the browser
+
+`franka_sim.report` builds a web page that compares every run of every suite under a results
+folder. It is one self-contained HTML file: no server, network access or extra dependencies are
+needed, and it opens straight from disk. Every run of a suite plays the same seeded episodes, so
+the page lines runs up episode by episode, and you can watch one episode in every run side by side.
+
+**1. Score each checkpoint on the same suite.** Give each run a `--label` (it defaults to the
+checkpoint name) and the same `--out` folder:
 
 ```sh
-uv run python -m franka_sim.report results            # writes results/index.html
-uv run python -m franka_sim.report results --serve    # ...and serves it on http://localhost:8000
+uv run python -m franka_sim.suite run suites/hammer_counts.yaml --policy scripted --label expert
+uv run python -m franka_sim.suite run suites/hammer_counts.yaml --policy savannah --label ckpt-a \
+    --policy-kwargs '{"pretrained": "user/run-a", "subfolder": "best_model_success"}'
+uv run python -m franka_sim.suite run suites/hammer_counts.yaml --policy savannah --label ckpt-b \
+    --policy-kwargs '{"pretrained": "user/run-b", "subfolder": "best_model_success"}'
 ```
 
-`franka_sim.report` turns every suite under a results folder into one self-contained HTML page
-that works offline and can be opened straight from disk. Every run of a suite plays the same
-episodes, so the page lines runs up episode by episode. For each suite it shows:
+Keep videos on (the default): the side-by-side player needs them. `suite run` prints the report
+command when it finishes.
 
-* pooled success per run (ranked bars and a table), and success by nail count;
-* an entry x run heatmap (click a cell to list that entry's episodes);
-* every episode as a row with one column per run, filterable to episodes where the runs disagree,
-  all fail, or all succeed;
-* a side-by-side player: click an episode to watch that seed in every run at once, on one clock.
+**2. Build the page and open it.**
 
-The URL hash (`#suite=<name>&entry=<entry>&k=<episode>`) opens a given episode's comparison, so
-it can be shared. Videos are linked by relative path, so keep the page inside the results folder
-(the default) or serve the folder. Rerun the command after new runs finish; unfinished runs (no
-`suite.json` yet) are skipped.
+```sh
+uv run python -m franka_sim.report results            # writes results/index.html; open it in a browser
+uv run python -m franka_sim.report results --serve    # ...or serve results/ on http://localhost:8000 and open it
+```
+
+| flag | default | meaning |
+|---|---|---|
+| `root` | `results` | the results folder: every `<root>/<suite>/suite.lock.json` is a suite, every `<root>/<suite>/<label>/suite.json` a run |
+| `--out` | `<root>/index.html` | where to write the page. Videos are linked relative to it, so a page outside `root` still finds them as long as both stay put |
+| `--serve` | off | serve `root` on `127.0.0.1` and open the page in the default browser (Ctrl-C to stop) |
+| `--port` | `8000` | port for `--serve` |
+
+The page is a snapshot: rebuild it after new runs finish. Runs still in progress (no `suite.json`
+yet) are skipped, and entries a run hasn't reached show as "not run".
+
+**Results on a remote (GPU) machine.** Either serve there and tunnel the port:
+
+```sh
+ssh -L 8000:localhost:8000 <gpu-box>                                  # on your machine
+uv run python -m franka_sim.report results --serve --port 8000        # on the GPU box
+# then open http://localhost:8000/index.html locally
+```
+
+or copy the whole results folder back (`rsync -a <gpu-box>:path/results/ results/`, videos
+included) and build the page locally.
+
+**Using the page.**
+
+* **Suite and runs** (top bar): pick a suite, and tick the runs to compare (up to 8 at once; the
+  first 8 by label are shown at first). A run keeps its color whatever else is shown, so colors
+  are comparable across views. **Theme** switches light and dark (it follows the system by default).
+* **Suite success per run:** pooled success over every episode, ranked, with the best run's rate.
+  Hover a bar for progress, wrong-target rate and episode count.
+* **Success by nail count:** one line per run (shown when the suite has more than one nail count).
+  Hover anywhere for every run's value at the nearest count.
+* **Entries:** a heatmap of success rate per entry and run (darker is higher in light mode). Hover
+  a cell for progress, wrong-target rate and steps to success; click it to list that entry's
+  episodes.
+* **Runs:** every pooled stat per run, with the checkpoint (`pretrained / subfolder @revision`)
+  and how long the run took.
+* **Episodes:** one row per episode (entry, index, seed, nails) and one column per run (outcome,
+  steps, sub-goals done). Narrow it with the entry selector and the filters: **runs disagree**
+  (the runs' outcomes differ: the most useful view for comparing checkpoints), **all fail**,
+  **all succeed**. Up to 1500 rows are listed; pick an entry to see the rest.
+* **Side-by-side player:** click a row (or focus it and press Enter) to watch that episode in every
+  shown run at once. Play / Pause, Restart, speed (0.25x to 2x) and the scrub bar drive all videos
+  on one clock: episodes run at the same control rate, so the same time is the same step in every
+  run. Shorter episodes stop at their end. Close hides the player.
+* **Links:** the address bar tracks the open episode as
+  `index.html#suite=<suite>&entry=<entry>&k=<episode>`; opening such a link opens that comparison.
+  Add `&theme=dark` or `&theme=light` to force a theme.
+
+**Troubleshooting.**
+
+* *"No suite results found"*: `root` must be the folder given as `--out` to `suite run` (the one
+  holding `<suite>/suite.lock.json`), not a suite or run folder.
+* *"no video recorded"* in the player: the run used `--no-videos`, or the page was moved away from
+  the videos. Keep it inside the results folder, or rebuild it with `--out` where you want it.
+* *"Some runs were made with a different version of this suite"*: a run's suite fingerprint differs
+  from the lock. `suite run` refuses this, so it only happens if files were copied in by hand; those
+  runs played different episodes and aren't comparable.
 
 ### Evaluating a savannah policy
 

@@ -29,6 +29,8 @@ uv run --extra teleop mjpython scripts/dagger.py teleop --task peg_insertion --v
     --policy franka_sim.dagger.toy:biased_expert --obs-mode privileged   # try HG-DAgger
 uv run python scripts/evaluate.py --policy scripted --episodes 50   # expert must stay at 1.00 on every task
 uv run --extra video python scripts/make_videos.py --envs hammer_nails_long --episodes 2   # eyeball a change
+uv run --extra video python -m franka_sim.suite run suites/hammer_counts.yaml --policy scripted   # score a policy on a suite
+uv run python -m franka_sim.report results --serve   # compare every suite run under results/ in the browser
 ```
 
 - pytest lives in the `dev` dependency group (installed by `uv sync` by default), not in an extra.
@@ -190,7 +192,31 @@ Scripts (`scripts/`):
   `target_mask`. Anything in `observation.environment_state` can reveal the target, such as
   `target_*_pos` or `target_onehot`. Never feed it to a policy that is scored as non-privileged.
 
-## Adding a task
+**Suites and the results report**
+- A suite fixes *which episodes* are played, and nothing else. Seeds come from entry names
+  (`entry_seed`), every run uses `NUM_ENVS = 10`, and the first run locks the fingerprint in
+  `<out>/<suite>/suite.lock.json`. Never make seeds configurable or bypass the lock: the report
+  compares runs episode by episode and silently assumes episode `k` of an entry is the same seed
+  in every run.
+- On-disk layout the report reads (keep `suite.run_suite` and `report.collect` in step when either
+  changes): `<root>/<suite>/suite.lock.json`, `<root>/<suite>/<label>/suite.json` (`run`, `stats`,
+  `entries`, `suite.fingerprint`), `<root>/<suite>/<label>/entries/<entry>/stats.json`
+  (`episode_results`), `.../videos/episode_<k>_seed<seed>_<success|fail>.mp4`. A run without
+  `suite.json` is unfinished and skipped.
+- Video paths in `stats.json` are relative to wherever the run was started, so `collect` finds
+  each video by file name in the run's own `videos/` folder and links it relative to the page.
+  Never embed absolute paths: the page has to keep working when the results folder is copied.
+- The page is one self-contained file: no CDN, no build step, no JS dependencies, no Python deps
+  beyond the standard library. Charts are hand-written SVG. The data is embedded as JSON with
+  `</` escaped (`render`), so a description or label can never close the `<script>`.
+- Colors are the dataviz reference palette's roles, as CSS variables with light and dark values
+  (`--s1`..`--s8` for runs, `--good`/`--warning`/`--critical` for outcomes, a blue sequential ramp
+  for the heatmap). A run's color is fixed by its index in the label-sorted run list, never by
+  rank or by which runs are shown. At most `SLOTS = 8` runs are shown at once, one per color.
+- Outcomes are never color alone: success / wrong target / fail always carry an icon and a word.
+- Deep links are part of the interface: `#suite=<name>&entry=<entry>&k=<episode>[&theme=...]`.
+  Don't rename these keys; links get pasted into notes.
+
 
 1. **Assets.** Add them in `tasks/objects.py`, using primitives only. Use mocap for fixtures and a
    free joint for objects. Set collision bits deliberately.
@@ -261,6 +287,28 @@ Scripts (`scripts/`):
   them (LeRobot resets it). `convert` therefore mutes fd 2 around `save_episode`/`finalize` while a bar
   is shown, and draws the bar on a duplicate of stderr. When stderr is not a TTY (`nohup`, log
   files), bars refresh once a minute.
+- **Report page styles:** the tooltip and the player also carry the `.viz-root` class (for the
+  palette variables), so page layout (`min-height: 100vh`, padding, background) lives on `#app`
+  only. On `.viz-root` it made the player and the tooltip full-height and the player covered the
+  whole report (`min-height` beats `max-height`).
+- **Checking the report visually:** `node --check` (in `tests/test_report.py`) catches syntax
+  errors only; look at it before calling a page change done. Build demo results (runs that
+  disagree) with the biased toy learner, then screenshot with headless Chrome over `file://`. A
+  local `http.server` started from an agent shell was unreachable from headless Chrome, so use
+  `file://`; the page works there because videos are relative links.
+  ```sh
+  uv run --extra video python -m franka_sim.suite run my_suite.yaml --policy scripted --out /tmp/r
+  uv run --extra video python -m franka_sim.suite run my_suite.yaml --out /tmp/r --label bias-20mm \
+      --policy franka_sim.dagger.toy:biased_expert --policy-kwargs '{"bias": [0, 0.02, 0]}' \
+      --obs-mode privileged --cameras --action-mode ee_pose
+  uv run python -m franka_sim.report /tmp/r
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+      --window-size=1400,1300 --virtual-time-budget=5000 --screenshot=/tmp/shot.png \
+      "file:///tmp/r/index.html#suite=<suite>&entry=<entry>&k=1&theme=dark"
+  ```
+  Check light, dark, and the player (deep link with `entry` and `k`). A 2-entry suite of
+  `hammer_nails_long` at 5 episodes takes 15-40 s per policy on the Mac (failures run to the horizon); a 20 mm bias fails
+  every hammer episode, 8 mm succeeds.
 - **Recording:** `collect_demos` keeps the reset info and the step info separate. Mixing them once
   overwrote `cond_*`.
 - **Action labels:** experts run in `ee_pose`, but every step's command is stored in all three
@@ -298,6 +346,11 @@ Done:
   - Remote policies, and LeRobot export of DAgger fields.
   - Not yet tried with a trained learner; the toy biased learner stands in for one.
 
+- **Evaluation suites and results report (2026-11-29):** `franka_sim.suite` (fixed, name-seeded
+  episodes, every episode on video) and `franka_sim.report` (web page comparing runs: pooled bars,
+  per-count lines, entry heatmap, aligned episode table with disagreement filters, synced
+  side-by-side player, deep links). Not yet run on real savannah checkpoints.
+
 On hold (the user asked to wait; do not start without asking):
 - **Recording and converting the benchmark datasets.** When asked, run
   `uv run --extra lerobot python scripts/build_datasets.py --overwrite --jobs 3` (add
@@ -316,6 +369,9 @@ Out of date on disk (gitignored):
   Rebuild them rather than mixing them with new data.
 
 Ideas not started:
+- **Report follow-ups** (ask before starting): rebuild `index.html` automatically at the end of
+  `suite run` (today it only prints the command); a two-run diff view (per-entry and per-count
+  deltas, episodes that flipped); a compare-across-suites view for one checkpoint.
 - **A LeRobot policy adapter.** A `factory(env)` that loads a LeRobot checkpoint. It maps
   `policy_observation` to LeRobot batch keys (`observation.state` = joint_pos + gripper_width,
   `observation.images.<cam>`, `task`), as `lerobot_export.py` writes them. `interrupt` must clear
