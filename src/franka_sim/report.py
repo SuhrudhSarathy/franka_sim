@@ -23,6 +23,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +42,11 @@ def _video_path(run_dir: Path, entry: str, recorded: str | None, out_dir: Path) 
     return Path(os.path.relpath(candidate, out_dir)).as_posix()
 
 
+def _natural_key(name: str) -> list:
+    """Sort key that orders numbers by value: ``run_50ep`` < ``run_200ep`` < ``run_500ep``."""
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+
+
 def collect(root: str | Path, out_dir: str | Path | None = None) -> dict:
     """Every suite and run under ``root`` as one JSON-able dict (what the report embeds)."""
     root = Path(root).expanduser().resolve()
@@ -50,7 +56,7 @@ def collect(root: str | Path, out_dir: str | Path | None = None) -> dict:
         suite_dir = lock.parent
         suite = json.loads(lock.read_text())
         runs = []
-        for summary_path in sorted(suite_dir.glob("*/suite.json")):
+        for summary_path in sorted(suite_dir.glob("*/suite.json"), key=lambda p: _natural_key(p.parent.name)):
             run_dir = summary_path.parent
             summary = json.loads(summary_path.read_text())
             episodes = {}
@@ -126,6 +132,8 @@ def main(argv: list[str] | None = None) -> Path:
     return out
 
 
+
+
 # ------------------------------------------------------------------------------------------------
 # The page. Colors are the dataviz reference palette's roles (validated light and dark); charts
 # are hand-written SVG, so the page needs no network access.
@@ -134,259 +142,457 @@ _TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>franka_sim suite results</title>
+<title>Suite results</title>
 <style>
 .viz-root {
   color-scheme: light;
-  --page: #f9f9f7; --surface-1: #fcfcfb; --text-primary: #0b0b0b; --text-secondary: #52514e;
-  --muted: #898781; --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04);
+  --page: #f5f5f2; --surface-1: #ffffff; --surface-2: #f0efeb; --text-primary: #0b0b0b; --text-secondary: #52514e;
+  --muted: #898781; --grid: #e7e6e0; --axis: #c3c2b7; --border: rgba(11,11,11,0.09); --wash: rgba(11,11,11,0.045);
+  --shadow: 0 1px 2px rgba(0,0,0,0.04), 0 4px 14px rgba(0,0,0,0.05);
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
-  --bar: #2a78d6; --good: #0ca30c; --warning: #fab219; --critical: #d03b3b; --focus: #2a78d6;
+  --good: #0ca30c; --warning: #fab219; --critical: #d03b3b; --focus: #2a78d6;
+  --good-ink: #087a08; --warning-ink: #8f5f00; --critical-ink: #b02a2a;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
-    --page: #0d0d0d; --surface-1: #1a1a19; --text-primary: #f0efec; --text-secondary: #c3c2b7;
-    --muted: #898781; --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+    --page: #0d0d0d; --surface-1: #171716; --surface-2: #20201e; --text-primary: #f0efec; --text-secondary: #c3c2b7;
+    --muted: #8f8d86; --grid: #2c2c2a; --axis: #3d3d3a; --border: rgba(255,255,255,0.09); --wash: rgba(255,255,255,0.06);
+    --shadow: 0 1px 2px rgba(0,0,0,0.4);
     --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
-    --bar: #3987e5; --focus: #3987e5;
+    --focus: #3987e5; --good-ink: #4fcf4f; --warning-ink: #f2c14e; --critical-ink: #f07a7a;
   }
 }
 :root[data-theme="dark"] .viz-root {
   color-scheme: dark;
-  --page: #0d0d0d; --surface-1: #1a1a19; --text-primary: #f0efec; --text-secondary: #c3c2b7;
-  --muted: #898781; --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+  --page: #0d0d0d; --surface-1: #171716; --surface-2: #20201e; --text-primary: #f0efec; --text-secondary: #c3c2b7;
+  --muted: #8f8d86; --grid: #2c2c2a; --axis: #3d3d3a; --border: rgba(255,255,255,0.09); --wash: rgba(255,255,255,0.06);
+  --shadow: 0 1px 2px rgba(0,0,0,0.4);
   --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
-  --bar: #3987e5; --focus: #3987e5;
+  --focus: #3987e5; --good-ink: #4fcf4f; --warning-ink: #f2c14e; --critical-ink: #f07a7a;
 }
 * { box-sizing: border-box; }
-body { margin: 0; }
+body { margin: 0; background: #f5f5f2; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) body { background: #0d0d0d; } }
+:root[data-theme="dark"] body { background: #0d0d0d; }
+:root[data-theme="light"] body { background: #f5f5f2; }
+body.modal-open { overflow: hidden; }
 .viz-root { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text-primary); }
 /* Page layout only: the tooltip and player are .viz-root too (for the palette) but must keep their own size. */
-#app { background: var(--page); min-height: 100vh; padding: 20px 24px 120px; }
-#app.player-open { padding-bottom: 64vh; }
-h1 { font-size: 20px; margin: 0; font-weight: 650; }
-h2 { font-size: 15px; margin: 0 0 4px; font-weight: 650; }
+#app { background: var(--page); min-height: 100vh; }
+main { max-width: 1440px; margin: 0 auto; padding: 24px 28px 80px; }
+h1 { font-size: 22px; margin: 0; font-weight: 680; letter-spacing: -0.01em; }
+h2 { font-size: 15px; margin: 0; font-weight: 650; }
 .sub { color: var(--text-secondary); font-size: 13px; }
 .muted { color: var(--muted); }
-header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
-header .spacer { flex: 1; }
+.small { font-size: 12px; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
 button, select { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border);
-  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-button:hover, select:hover { background: var(--wash); }
+  border-radius: 7px; padding: 5px 11px; cursor: pointer; }
+button:hover, select:hover { background: var(--surface-2); }
+button:disabled { opacity: 0.4; cursor: default; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.filters { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; margin: 6px 0 18px; }
-.filters label { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
-.runs-pick { display: flex; gap: 12px; flex-wrap: wrap; }
-.runs-pick label { color: var(--text-primary); }
-.key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; }
-.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-@media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
-.card.wide { grid-column: 1 / -1; }
-.kpis { display: flex; gap: 28px; flex-wrap: wrap; margin: 4px 0 2px; }
-.kpi .v { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.kpi .l { color: var(--text-secondary); font-size: 12px; }
+
+/* top bar */
+.topbar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 14px; padding: 10px 28px;
+  background: color-mix(in srgb, var(--page) 88%, transparent); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.brand .logo { width: 18px; height: 18px; border-radius: 5px;
+  background: linear-gradient(135deg, var(--s1), var(--s3)); }
+.topbar .spacer { flex: 1; }
+.icon-btn { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; font-size: 16px; }
+
+/* suite header */
+.suite-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-bottom: 18px; }
+.suite-head p { margin: 4px 0 0; color: var(--text-secondary); max-width: 760px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { font-size: 12px; color: var(--text-secondary); background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.shared { margin: -8px 0 14px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.shared b { color: var(--text-secondary); font-weight: 600; }
+
+/* run cards */
+.section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 26px 0 10px; flex-wrap: wrap; }
+.run-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.run-card { text-align: left; display: block; width: 100%; padding: 14px 16px 12px; border-radius: 12px; background: var(--surface-1);
+  border: 1px solid var(--border); box-shadow: var(--shadow); position: relative; overflow: hidden; cursor: pointer; }
+.run-card:hover { background: var(--surface-1); border-color: color-mix(in srgb, var(--c) 50%, var(--border)); }
+.run-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c); }
+.run-card.off { opacity: 0.45; box-shadow: none; }
+.run-card.off::before { background: var(--axis); }
+.rc-top { display: flex; align-items: center; gap: 8px; }
+.rc-name { font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--text-secondary); white-space: nowrap; }
+.rc-top .check { margin-left: auto; font-size: 12px; color: var(--muted); }
+.rc-full { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.rc-big { font-size: 30px; font-weight: 680; font-variant-numeric: tabular-nums; margin-top: 8px; line-height: 1.1; }
+.rc-big span { font-size: 13px; font-weight: 500; color: var(--text-secondary); margin-left: 4px; }
+.meter { height: 6px; border-radius: 3px; background: var(--surface-2); margin: 8px 0 10px; position: relative; overflow: hidden; }
+.meter i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+.meter i.prog { opacity: 0.3; }
+.rc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 0; }
+.rc-stats dt { font-size: 11px; color: var(--muted); }
+.rc-stats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* cards */
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 980px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; box-shadow: var(--shadow); }
+.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.card-head .sub { margin-top: 2px; }
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 8px; padding: 2px; gap: 2px; flex-wrap: wrap; }
+.seg button { border: 0; background: transparent; padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--text-secondary); }
+.seg button:hover { background: var(--wash); }
+.seg button[aria-pressed="true"] { background: var(--surface-1); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+.seg button .n { color: var(--muted); font-weight: 500; margin-left: 4px; font-variant-numeric: tabular-nums; }
 svg text { fill: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
-svg .label-strong { fill: var(--text-primary); }
-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
-th { color: var(--text-secondary); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--surface-1); }
+svg .label-strong { fill: var(--text-primary); font-weight: 600; }
+svg .tick-n { fill: var(--muted); font-size: 11px; }
+
+/* heatmap */
+.heat { display: grid; gap: 3px; align-items: stretch; }
+.heat .hh { font-size: 12px; font-weight: 600; text-align: center; padding: 0 2px 4px; display: flex; gap: 5px; align-items: center;
+  justify-content: center; white-space: nowrap; overflow: hidden; }
+.heat .rh { display: flex; flex-direction: column; justify-content: center; padding-right: 10px; min-width: 0; }
+.heat .rh b { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.heat .rh span { font-size: 11.5px; color: var(--muted); }
+.heat .cell { border: 0; border-radius: 6px; min-height: 44px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0; }
+.heat .cell:hover { outline: 2px solid var(--text-primary); outline-offset: -2px; background-image: none; }
+.heat .cell.sel { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ramp { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin-top: 10px; }
+.ramp i { display: inline-block; width: 120px; height: 8px; border-radius: 4px; }
+
+/* table */
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--surface-1); z-index: 1; }
 td.num, th.num { text-align: right; }
-.scroll { overflow: auto; max-height: 520px; }
+.scroll { overflow: auto; max-height: 620px; margin: 0 -18px -16px; padding: 0 8px; border-top: 1px solid var(--grid); }
 tr.ep { cursor: pointer; }
 tr.ep:hover td { background: var(--wash); }
-tr.ep.selected td { background: var(--wash); box-shadow: inset 0 0 0 0 transparent; }
-tr.ep.selected td:first-child { box-shadow: inset 3px 0 0 var(--focus); }
-.out { display: inline-flex; gap: 5px; align-items: baseline; }
-.out .icon { font-weight: 700; }
-.out.good .icon { color: var(--good); }
-.out.critical .icon { color: var(--critical); }
-.out.warning .icon { color: var(--warning); }
+tr.ep td:first-child { position: relative; padding-left: 26px; }
+tr.ep td:first-child::before { content: "▶"; position: absolute; left: 8px; font-size: 10px; color: var(--muted); opacity: 0; top: 50%; transform: translateY(-50%); }
+tr.ep:hover td:first-child::before, tr.ep.selected td:first-child::before { opacity: 1; color: var(--focus); }
+tr.ep.selected td { background: color-mix(in srgb, var(--focus) 10%, transparent); }
+th .dot { margin-right: 6px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+.epc { display: inline-grid; grid-template-columns: 104px 44px 34px 40px; align-items: center; gap: 6px; }
+.mini { height: 4px; border-radius: 2px; background: var(--surface-2); position: relative; overflow: hidden; }
+.mini i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c); border-radius: 2px; }
+.out { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; font-weight: 600; padding: 1px 8px 1px 6px;
+  border-radius: 999px; white-space: nowrap; width: fit-content; }
+.out .icon { font-weight: 800; }
+.out.good { color: var(--good-ink); background: color-mix(in srgb, var(--good) 13%, transparent); }
+.out.critical { color: var(--critical-ink); background: color-mix(in srgb, var(--critical) 12%, transparent); }
+.out.warning { color: var(--warning-ink); background: color-mix(in srgb, var(--warning) 18%, transparent); }
+details.card summary { cursor: pointer; font-weight: 650; list-style: none; display: flex; justify-content: space-between; }
+details.card summary::-webkit-details-marker { display: none; }
+details.card summary::after { content: "▾"; color: var(--muted); }
+details.card:not([open]) summary::after { content: "▸"; }
+details.card .tbl { overflow: auto; margin-top: 10px; }
+.empty { color: var(--muted); padding: 32px 0; text-align: center; }
+
+/* tooltip */
 .tooltip { position: fixed; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
-  border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); font-size: 12px; display: none; z-index: 10;
-  max-width: 320px; }
-.tooltip .t-title { color: var(--text-secondary); margin-bottom: 4px; }
+  border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgba(0,0,0,0.16); font-size: 12px; display: none; z-index: 30;
+  max-width: 340px; }
+.tooltip .t-title { color: var(--text-secondary); margin-bottom: 4px; font-weight: 600; }
 .tooltip .t-row { display: flex; gap: 8px; align-items: center; }
-.tooltip .t-row strong { font-size: 13px; font-variant-numeric: tabular-nums; }
-.player { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface-1); border-top: 1px solid var(--border);
-  box-shadow: 0 -6px 24px rgba(0,0,0,0.10); padding: 10px 24px 14px; display: none; z-index: 5; max-height: 62vh; overflow: auto; }
-.player .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
-.player .bar .title { font-weight: 650; }
-.player .bar input[type=range] { flex: 1; min-width: 160px; }
-.videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.videos figure { margin: 0; }
-.videos video { width: 100%; border-radius: 6px; background: #000; display: block; }
-.videos figcaption { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
-.empty { color: var(--muted); padding: 24px 0; }
-.tabs { display: flex; gap: 6px; }
-.tabs button[aria-pressed="true"] { background: var(--wash); font-weight: 600; }
-.note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.tooltip .t-row strong { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 38px; }
+
+/* player */
+.player[hidden] { display: none; }
+.player { position: fixed; inset: 0; z-index: 20; display: flex; align-items: stretch; justify-content: center; padding: 18px; }
+.pl-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.62); backdrop-filter: blur(3px); }
+.pl-panel { position: relative; display: flex; flex-direction: column; width: 100%; max-width: 1700px; background: var(--page);
+  border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,0.4); overflow: hidden; }
+.pl-head { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-1); flex-wrap: wrap; }
+.pl-title { font-size: 16px; font-weight: 650; }
+.pl-title .muted { font-weight: 400; font-size: 13px; margin-left: 6px; }
+.pl-head .spacer { flex: 1; }
+.pl-nav { display: flex; gap: 6px; align-items: center; }
+.pl-stage { flex: 1; min-height: 0; padding: 16px; display: flex; align-items: center; justify-content: center; overflow: auto; }
+.pl-grid { display: grid; gap: 12px; justify-content: center; align-content: center; }
+.tile { margin: 0; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.tile figcaption { height: 34px; display: flex; align-items: center; gap: 7px; padding: 0 10px; font-size: 12.5px;
+  border-top: 3px solid var(--c); white-space: nowrap; overflow: hidden; }
+.tile figcaption b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.tile figcaption .muted { margin-left: auto; font-variant-numeric: tabular-nums; }
+.frame { position: relative; aspect-ratio: var(--ar, 1); background: #000; }
+.frame video { width: 100%; height: 100%; display: block; object-fit: contain; transition: filter 0.2s; }
+.tile.ended video { filter: saturate(0.35) brightness(0.7); }
+.end-badge { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 650; background: rgba(15,15,15,0.82); color: #fff; opacity: 0; transition: opacity 0.2s; white-space: nowrap; }
+.end-badge.good .icon { color: #5fe35f; } .end-badge.critical .icon { color: #ff7b7b; } .end-badge.warning .icon { color: #ffc94d; }
+.tile.ended .end-badge { opacity: 1; }
+.novideo { position: absolute; inset: 0; display: grid; place-items: center; color: #aaa; font-size: 13px; }
+.pl-controls { display: flex; align-items: center; gap: 10px; padding: 10px 16px 6px; background: var(--surface-1); border-top: 1px solid var(--border); flex-wrap: wrap; }
+.pl-controls .play { width: 40px; height: 40px; border-radius: 50%; padding: 0; font-size: 15px; background: var(--text-primary); color: var(--page); border: 0; }
+.pl-controls .play:hover { background: var(--text-secondary); }
+.timeline { flex: 1; min-width: 200px; position: relative; height: 30px; display: flex; align-items: center; }
+.timeline input { width: 100%; margin: 0; accent-color: var(--text-primary); position: relative; z-index: 1; background: transparent; }
+.tl-mark { position: absolute; top: 1px; width: 2px; height: 9px; background: var(--c); border-radius: 1px; transform: translateX(-1px); }
+.pl-time { font-variant-numeric: tabular-nums; font-size: 13px; min-width: 150px; text-align: right; }
+.pl-keys { padding: 0 16px 10px; background: var(--surface-1); font-size: 11.5px; color: var(--muted); }
+.pl-keys kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--surface-2); }
+@media (max-width: 700px) { main, .topbar { padding-left: 16px; padding-right: 16px; } .player { padding: 0; } .pl-panel { border-radius: 0; } }
 </style>
 </head>
 <body>
 <div class="viz-root" id="app">
-  <header>
-    <h1>Suite results</h1>
-    <span class="sub" id="generated"></span>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><span>Suite results</span></div>
+    <select id="suite" aria-label="Suite"></select>
     <span class="spacer"></span>
-    <button id="theme" type="button" aria-label="Toggle dark mode">Theme</button>
+    <span class="muted small" id="generated"></span>
+    <button id="theme" class="icon-btn" type="button" aria-label="Toggle dark mode" title="Toggle theme">◐</button>
   </header>
-  <div class="filters" id="filters">
-    <label>Suite <select id="suite"></select></label>
-    <div class="runs-pick" id="runs" role="group" aria-label="Runs shown"></div>
-  </div>
-  <div id="content"></div>
+  <main id="content"></main>
 </div>
 <div class="tooltip viz-root" id="tooltip" role="tooltip"></div>
-<div class="player viz-root" id="player" aria-live="polite"></div>
+<div class="player viz-root" id="player" role="dialog" aria-modal="true" aria-label="Episode player" hidden></div>
 <script type="application/json" id="data">__DATA__</script>
 <script>
 "use strict";
 const DATA = JSON.parse(document.getElementById("data").textContent);
 const SLOTS = 8;
+const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
+    if (v == null) continue;
     if (k === "text") n.textContent = v; else if (k === "class") n.className = v;
     else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
   }
   for (const kid of kids) if (kid != null) n.append(kid);
   return n;
 };
-const svgEl = (tag, attrs = {}) => {
+const svgEl = (tag, attrs = {}, text) => {
   const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text != null) n.textContent = text;
   return n;
 };
 const pct = v => v == null ? "–" : `${Math.round(v * 100)}%`;
 const num = (v, d = 0) => v == null ? "–" : Number(v).toFixed(d);
-const css = name => getComputedStyle(document.getElementById("app")).getPropertyValue(name).trim();
+const css = name => getComputedStyle($("app")).getPropertyValue(name).trim();
+// A run's color follows the run (its index in the suite's label-sorted list), never its rank
+// or which runs are shown: hiding runs never repaints the others.
+const runVar = i => `var(--s${(i % SLOTS) + 1})`;
+const isDark = () => getComputedStyle($("app")).colorScheme === "dark";
 
 // ---- theme ---------------------------------------------------------------------------------
-document.getElementById("theme").addEventListener("click", () => {
-  const dark = document.documentElement.dataset.theme === "dark" ||
-    (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "light" : "dark";
+$("theme").addEventListener("click", () => {
+  document.documentElement.dataset.theme = isDark() ? "light" : "dark";
+  if (state.selected || location.hash) writeHash();
   render();
 });
-const isDark = () => css("color-scheme") === "dark";
 
-// ---- tooltip ---------------------------------------------------------------------------------
-const tip = document.getElementById("tooltip");
+// ---- tooltip -------------------------------------------------------------------------------
+const tip = $("tooltip");
 function showTip(ev, title, rows) {
   tip.replaceChildren(el("div", { class: "t-title", text: title }));
   for (const r of rows) {
     const row = el("div", { class: "t-row" });
-    if (r.color) row.append(el("span", { class: "key", style: `background:${r.color}` }));
+    if (r.color) row.append(el("span", { class: "dot", style: `--c:${r.color}` }));
     row.append(el("strong", { text: r.value }), el("span", { text: r.label || "" }));
     tip.append(row);
   }
   tip.style.display = "block";
-  const x = ev.clientX ?? (ev.target.getBoundingClientRect().right), y = ev.clientY ?? ev.target.getBoundingClientRect().top;
+  const box = ev.target.getBoundingClientRect ? ev.target.getBoundingClientRect() : { right: 0, top: 0 };
+  const x = ev.clientX ?? box.right, y = ev.clientY ?? box.top;
   const w = tip.offsetWidth, h = tip.offsetHeight;
   tip.style.left = `${Math.min(x + 14, innerWidth - w - 8)}px`;
   tip.style.top = `${Math.max(8, Math.min(y + 14, innerHeight - h - 8))}px`;
 }
 const hideTip = () => { tip.style.display = "none"; };
 function hoverable(node, title, rows) {
-  node.setAttribute("tabindex", "0");
   const show = ev => showTip(ev, title, typeof rows === "function" ? rows() : rows);
   node.addEventListener("pointermove", show); node.addEventListener("focus", show);
   node.addEventListener("pointerleave", hideTip); node.addEventListener("blur", hideTip);
 }
 
-// ---- state -----------------------------------------------------------------------------------
-const state = { suite: 0, shown: new Set(), entry: "__all__", filter: "all", selected: null };
-const suite = () => DATA.suites[state.suite];
-// A run's color follows the run (its position in the suite's full, label-sorted list), never
-// its rank or the filter: hiding runs never repaints the others.
-const runColor = i => css(`--s${(i % SLOTS) + 1}`);
-const shownRuns = () => suite().runs.map((r, i) => ({ ...r, idx: i })).filter(r => state.shown.has(r.idx));
+// ---- run names -----------------------------------------------------------------------------
+// Checkpoint labels share long prefixes/suffixes ("dit_..._200ep-best_model_success"); show
+// only the part that differs, and the shared part once.
+function shortNames(labels) {
+  const full = { names: labels.slice(), prefix: "", suffix: "" };
+  if (labels.length < 2) return full;
+  const toks = labels.map(l => l.split(/(?<=[_\-.\/ :@])/));
+  let p = 0;
+  while (toks.every(t => p < t.length - 1 && t[p] === toks[0][p])) p++;
+  let q = 0;
+  while (toks.every(t => q < t.length - p - 1 && t[t.length - 1 - q] === toks[0][toks[0].length - 1 - q])) q++;
+  const names = toks.map(t => t.slice(p, t.length - q).join("").replace(/^[_\-.\/ :@]+|[_\-.\/ :@]+$/g, ""));
+  if (names.some(n => !n) || new Set(names).size !== names.length) return full;
+  return { names, prefix: toks[0].slice(0, p).join(""), suffix: toks[0].slice(toks[0].length - q).join("") };
+}
 
-document.getElementById("generated").textContent =
-  `${DATA.root} · generated ${DATA.generated.replace("T", " ")}`;
+// ---- state ---------------------------------------------------------------------------------
+const state = { suite: 0, shown: new Set(), entry: "__all__", filter: "all", metric: "success", selected: null,
+                runs: [], naming: null };
+const suite = () => DATA.suites[state.suite];
+const shownRuns = () => state.runs.filter(r => state.shown.has(r.idx));
+
+if (DATA.generated) $("generated").textContent = `generated ${DATA.generated.replace("T", " ")}`;
+$("generated").title = DATA.root || "";
 
 function initSuite() {
   const s = suite();
+  state.naming = shortNames(s.runs.map(r => r.label));
+  state.runs = s.runs.map((r, i) => ({ ...r, idx: i, short: state.naming.names[i] }));
   state.shown = new Set(s.runs.map((_, i) => i).slice(0, SLOTS));
   state.entry = "__all__"; state.filter = "all"; state.selected = null;
-  closePlayer();
+  if (!$("player").hidden) closePlayer();
 }
 
-function renderFilters() {
-  const select = document.getElementById("suite");
-  if (!select.options.length) {
-    DATA.suites.forEach((s, i) => select.append(el("option", { value: i, text: `${s.name} (${s.runs.length} runs)` })));
-    select.addEventListener("change", () => { state.suite = +select.value; initSuite(); render(); });
+function seg(options, value, onpick, label) {
+  const g = el("div", { class: "seg", role: "group", "aria-label": label });
+  for (const o of options) {
+    g.append(el("button", { type: "button", "aria-pressed": String(o.value === value),
+      onclick: () => onpick(o.value) }, o.label, o.n != null ? el("span", { class: "n", text: o.n }) : null));
   }
-  select.value = state.suite;
-  const box = document.getElementById("runs");
-  box.replaceChildren();
-  suite().runs.forEach((r, i) => {
-    const cb = el("input", { type: "checkbox" });
-    cb.checked = state.shown.has(i);
-    cb.addEventListener("change", () => {
-      if (cb.checked) {
-        if (state.shown.size >= SLOTS) { cb.checked = false; alert(`At most ${SLOTS} runs at once.`); return; }
-        state.shown.add(i);
-      } else state.shown.delete(i);
+  return g;
+}
+
+// ---- outcomes ------------------------------------------------------------------------------
+const outKind = ep => ep.success ? ["good", "✓", "success"] : ep.wrong_target ? ["warning", "⚠", "wrong target"] : ["critical", "✗", "fail"];
+function outcome(ep) {
+  if (!ep) return el("span", { class: "muted", text: "–" });
+  const [cls, icon, word] = outKind(ep);
+  return el("span", { class: `out ${cls}` }, el("span", { class: "icon", "aria-hidden": "true", text: icon }), el("span", { text: word }));
+}
+const epProgress = ep => ep.sub_goals ? (ep.sub_goals_done || 0) / ep.sub_goals : (ep.progress || 0);
+
+// ---- header + run cards --------------------------------------------------------------------
+function entryMeta(e) {
+  const kw = e.task_kwargs || {}, bits = [];
+  if (kw.num_nails != null) bits.push(Array.isArray(kw.num_nails) ? `${kw.num_nails[0]}–${kw.num_nails[1]} nails` : `${kw.num_nails} nails`);
+  for (const [k, v] of Object.entries(kw)) if (k !== "num_nails") bits.push(`${k}=${JSON.stringify(v)}`);
+  bits.push(`${e.episodes} ep`);
+  return bits.join(" · ");
+}
+
+function suiteHead(s) {
+  const total = s.entries.reduce((a, e) => a + e.episodes, 0);
+  const tasks = [...new Set(s.entries.map(e => e.task))];
+  const frag = document.createDocumentFragment();
+  frag.append(el("div", { class: "suite-head" },
+    el("div", {}, el("h1", { text: s.name }), s.description ? el("p", { text: s.description }) : null),
+    el("div", { class: "chips" },
+      el("span", { class: "chip", text: tasks.join(", ") }),
+      el("span", { class: "chip", text: `${s.entries.length} entries` }),
+      el("span", { class: "chip", text: `${total} episodes` }),
+      el("span", { class: "chip", text: `${s.runs.length} runs` }),
+      el("span", { class: "chip mono", title: "suite fingerprint", text: s.fingerprint.slice(0, 10) }))));
+  const n = state.naming;
+  if (n.prefix || n.suffix) {
+    frag.append(el("div", { class: "shared" }, "Run names are shortened; every run is ",
+      el("span", { class: "mono" }, n.prefix, el("b", { text: "‹name›" }), n.suffix)));
+  }
+  if (s.runs.some(r => !r.matches_suite)) {
+    frag.append(el("div", { class: "shared", text: "⚠ Some runs were made with a different version of this suite and aren't comparable." }));
+  }
+  return frag;
+}
+
+function runCards() {
+  const wrap = document.createDocumentFragment();
+  const shown = shownRuns();
+  const top = shown.length ? Math.max(...shown.map(r => r.stats.success_rate)) : null;
+  wrap.append(el("div", { class: "section-title" }, el("h2", { text: "Runs" }),
+    el("span", { class: "sub", text: "click a run to hide or show it everywhere" })));
+  const grid = el("div", { class: "run-cards" });
+  for (const r of state.runs) {
+    const on = state.shown.has(r.idx), st = r.stats;
+    const best = on && shown.length > 1 && st.success_rate === top && top > 0;
+    const card = el("button", { type: "button", class: `run-card${on ? "" : " off"}`, style: `--c:${runVar(r.idx)}`,
+      "aria-pressed": String(on), title: r.label },
+      el("div", { class: "rc-top" }, el("span", { class: "dot" }), el("span", { class: "rc-name", text: r.short }),
+        best ? el("span", { class: "badge", text: "best" }) : null,
+        el("span", { class: "check", text: on ? "shown" : "hidden" })),
+      r.short !== r.label ? el("div", { class: "rc-full", text: r.label }) : null,
+      el("div", { class: "rc-big" }, pct(st.success_rate), el("span", { text: "success" })),
+      el("div", { class: "meter", "aria-hidden": "true" },
+        el("i", { class: "prog", style: `width:${(st.mean_progress || 0) * 100}%;background:var(--c)` }),
+        el("i", { style: `width:${(st.success_rate || 0) * 100}%;background:var(--c)` })),
+      el("dl", { class: "rc-stats" },
+        el("div", {}, el("dt", { text: "progress" }), el("dd", { text: pct(st.mean_progress) })),
+        el("div", {}, el("dt", { text: "steps to ✓" }), el("dd", { text: num(st.mean_success_steps) })),
+        el("div", {}, el("dt", { text: "wrong target" }), el("dd", { text: pct(st.wrong_target_rate) }))));
+    card.addEventListener("click", () => {
+      if (on) state.shown.delete(r.idx);
+      else if (state.shown.size >= SLOTS) { alert(`At most ${SLOTS} runs at once.`); return; }
+      else state.shown.add(r.idx);
       render();
     });
-    box.append(el("label", {}, cb, el("span", { class: "key", style: `background:${runColor(i)}` }), el("span", { text: r.label })));
-  });
-}
-
-// ---- charts ----------------------------------------------------------------------------------
-// Charts are drawn at their card's real width, so 12px text stays 12px.
-function chartWidth() {
-  // Matches the .grid breakpoint: two columns above 900px, one below; minus card padding + border.
-  const w = document.getElementById("content").clientWidth;
-  return Math.max(280, Math.floor((innerWidth > 900 ? (w - 16) / 2 : w) - 34));
-}
-
-function rankedBars(runs, W) {
-  const rows = [...runs].sort((a, b) => b.stats.success_rate - a.stats.success_rate);
-  const labelW = Math.min(200, W * 0.38), rowH = 32, barH = 18, padR = 48, H = rows.length * rowH + 24;
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img",
-    "aria-label": "Pooled suite success rate per run" });
-  const x = v => labelW + v * (W - labelW - padR);
-  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
-    svg.append(svgEl("line", { x1: x(t), x2: x(t), y1: 0, y2: H - 20, stroke: css("--grid"), "stroke-width": 1 }));
-    const tx = svgEl("text", { x: x(t), y: H - 6, "text-anchor": "middle" }); tx.textContent = pct(t); svg.append(tx);
+    grid.append(card);
   }
-  svg.append(svgEl("line", { x1: x(0), x2: x(0), y1: 0, y2: H - 20, stroke: css("--axis"), "stroke-width": 1 }));
-  rows.forEach((r, j) => {
-    const y = j * rowH + (rowH - barH) / 2, v = r.stats.success_rate, w = Math.max(0, x(v) - x(0));
-    const g = svgEl("g", {});
-    g.append(svgEl("rect", { x: 0, y: j * rowH, width: W, height: rowH, fill: "transparent" }));
-    const sw = svgEl("rect", { x: 0, y: y + barH / 2 - 5, width: 10, height: 10, rx: 2, fill: runColor(r.idx) });
-    const name = svgEl("text", { x: 16, y: y + barH / 2 + 4, class: "label-strong" });
-    const maxChars = Math.floor((labelW - 24) / 7);
-    name.textContent = r.label.length > maxChars ? r.label.slice(0, maxChars - 1) + "…" : r.label;
-    // 4px rounded data end, square at the baseline.
-    const rr = Math.min(4, w / 2);
-    const path = w > 0 ? `M${x(0)},${y} H${x(0) + w - rr} Q${x(0) + w},${y} ${x(0) + w},${y + rr} V${y + barH - rr} Q${x(0) + w},${y + barH} ${x(0) + w - rr},${y + barH} H${x(0)} Z` : "";
-    const bar = svgEl("path", { d: path, fill: css("--bar") });
-    const val = svgEl("text", { x: x(0) + w + 6, y: y + barH / 2 + 4, class: "label-strong" }); val.textContent = pct(v);
-    g.append(sw, name, bar, val);
-    hoverable(g, r.label, [
-      { value: pct(v), label: "success (all episodes)" },
-      { value: pct(r.stats.mean_progress), label: "mean progress" },
-      { value: pct(r.stats.wrong_target_rate), label: "wrong target" },
-      { value: `${r.stats.episodes}`, label: "episodes" },
-    ]);
-    svg.append(g);
+  wrap.append(grid);
+  return wrap;
+}
+
+// ---- charts --------------------------------------------------------------------------------
+const metricOf = (o, metric) => o == null ? null : metric === "success" ? o.success_rate : o.mean_progress;
+const metricName = m => m === "success" ? "success" : "mean progress";
+
+function countLines(runs, W, metric) {
+  const counts = [...new Set(runs.flatMap(r => Object.keys(r.stats.per_count || {}).map(Number)))].sort((a, b) => a - b);
+  if (counts.length < 2) return null;
+  const longest = Math.max(...runs.map(r => r.short.length));
+  const H = 290, L = 46, R = Math.min(150, 18 + longest * 7.2), T = 14, B = 52;
+  const x = c => L + (counts.indexOf(c) / (counts.length - 1)) * (W - L - R);
+  const y = v => T + (1 - v) * (H - T - B);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img",
+    "aria-label": `${metricName(metric)} by nail count, per run` });
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+    svg.append(svgEl("line", { x1: L, x2: W - R, y1: y(t), y2: y(t), style: `stroke:var(${t === 0 ? "--axis" : "--grid"})`, "stroke-width": 1 }));
+    svg.append(svgEl("text", { x: L - 8, y: y(t) + 4, "text-anchor": "end" }, pct(t)));
+  }
+  for (const c of counts) {
+    const n = Math.max(...runs.map(r => r.stats.per_count[c]?.episodes || 0));
+    svg.append(svgEl("text", { x: x(c), y: H - B + 18, "text-anchor": "middle", class: "label-strong" }, c));
+    svg.append(svgEl("text", { x: x(c), y: H - B + 32, "text-anchor": "middle", class: "tick-n" }, `n=${n}`));
+  }
+  svg.append(svgEl("text", { x: (L + W - R) / 2, y: H - 2, "text-anchor": "middle" }, "nails per episode"));
+  const ends = [];
+  for (const r of runs) {
+    const pts = counts.filter(c => r.stats.per_count[c] != null).map(c => [x(c), y(metricOf(r.stats.per_count[c], metric))]);
+    if (!pts.length) continue;
+    svg.append(svgEl("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", style: `stroke:${runVar(r.idx)}`,
+      "stroke-width": 2.25, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    for (const [px, py] of pts) svg.append(svgEl("circle", { cx: px, cy: py, r: 4, style: `fill:${runVar(r.idx)};stroke:var(--surface-1)`, "stroke-width": 2 }));
+    ends.push({ r, y: pts[pts.length - 1][1], x: pts[pts.length - 1][0] });
+  }
+  // Direct end labels, nudged apart so they never overlap.
+  ends.sort((a, b) => a.y - b.y);
+  let last = -Infinity;
+  for (const e of ends) {
+    const ly = Math.max(e.y + 4, last + 15); last = ly;
+    svg.append(svgEl("text", { x: e.x + 10, y: ly, class: "label-strong", style: `fill:${runVar(e.r.idx)}` }, e.r.short));
+  }
+  const hair = svgEl("line", { y1: T, y2: H - B, style: "stroke:var(--axis)", "stroke-width": 1, visibility: "hidden" });
+  svg.append(hair);
+  const hit = svgEl("rect", { x: L - 10, y: T, width: W - L - R + 20, height: H - T - B, fill: "transparent" });
+  hit.addEventListener("pointermove", ev => {
+    const box = svg.getBoundingClientRect(), sx = (ev.clientX - box.left) * (W / box.width);
+    const c = counts.reduce((best, k) => Math.abs(x(k) - sx) < Math.abs(x(best) - sx) ? k : best, counts[0]);
+    hair.setAttribute("x1", x(c)); hair.setAttribute("x2", x(c)); hair.setAttribute("visibility", "visible");
+    showTip(ev, `${c} nails · ${metricName(metric)}`, runs.map(r => {
+      const pc = r.stats.per_count[c];
+      return { color: runVar(r.idx), label: pc ? `${r.short}  (n=${pc.episodes})` : r.short, value: pc ? pct(metricOf(pc, metric)) : "–" };
+    }));
   });
+  hit.addEventListener("pointerleave", () => { hair.setAttribute("visibility", "hidden"); hideTip(); });
+  svg.append(hit);
   return svg;
 }
 
+const RAMP = ["#cde2fb", "#b7d3f6", "#9ec5f4", "#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6", "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"];
 function rampColor(v) {
-  // Sequential blue (reference ramp 100 -> 700): more success = darker on light; on dark the
-  // near-zero end recedes into the surface, so the ramp runs the other way.
-  const steps = ["#cde2fb", "#b7d3f6", "#9ec5f4", "#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6", "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"];
-  const s = isDark() ? [...steps].reverse().slice(0, 12) : steps;
+  // Sequential blue: more = darker on light; on dark the low end recedes into the surface.
+  const s = isDark() ? [...RAMP].reverse().slice(0, 12) : RAMP;
   const t = Math.max(0, Math.min(1, v)) * (s.length - 1), i = Math.floor(t), f = t - i;
   const a = s[i], b = s[Math.min(i + 1, s.length - 1)];
   const mix = (p, q) => Math.round(parseInt(a.slice(p, q), 16) * (1 - f) + parseInt(b.slice(p, q), 16) * f);
@@ -397,301 +603,401 @@ const inkOn = rgb => {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.55 ? "#0b0b0b" : "#ffffff";
 };
 
-function heatmap(s, runs) {
-  const entries = s.entries, cellW = 86, cellH = 34, gap = 2, labelW = 190, headH = 40;
-  const W = labelW + runs.length * (cellW + gap), H = headH + entries.length * (cellH + gap);
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: Math.min(W, 1200), role: "img",
-    "aria-label": "Success rate per entry and run" });
-  runs.forEach((r, j) => {
-    const cx = labelW + j * (cellW + gap) + cellW / 2;
-    svg.append(svgEl("rect", { x: cx - 5, y: 6, width: 10, height: 10, rx: 2, fill: runColor(r.idx) }));
-    const t = svgEl("text", { x: cx, y: 32, "text-anchor": "middle", class: "label-strong" });
-    t.textContent = r.label.length > 12 ? r.label.slice(0, 11) + "…" : r.label; svg.append(t);
-  });
-  entries.forEach((e, i) => {
-    const y = headH + i * (cellH + gap);
-    const t = svgEl("text", { x: 0, y: y + cellH / 2 + 4, class: "label-strong" }); t.textContent = e.name; svg.append(t);
-    runs.forEach((r, j) => {
-      const st = r.entries[e.name], v = st ? st.success_rate : null, x = labelW + j * (cellW + gap);
+function heatmap(s, runs, metric) {
+  const g = el("div", { class: "heat", style: `grid-template-columns: minmax(110px, 200px) repeat(${runs.length}, minmax(58px, 1fr))` });
+  g.append(el("div"));
+  for (const r of runs) g.append(el("div", { class: "hh", style: `--c:${runVar(r.idx)}`, title: r.label }, el("span", { class: "dot" }), el("span", { text: r.short })));
+  for (const e of s.entries) {
+    g.append(el("div", { class: "rh" }, el("b", { text: e.name, title: e.name }), el("span", { text: entryMeta(e) })));
+    for (const r of runs) {
+      const st = r.entries[e.name], v = metricOf(st, metric);
       const fill = v == null ? css("--grid") : rampColor(v);
-      const g = svgEl("g", {});
-      g.append(svgEl("rect", { x, y, width: cellW, height: cellH, rx: 3, fill }));
-      const lab = svgEl("text", { x: x + cellW / 2, y: y + cellH / 2 + 4, "text-anchor": "middle" });
-      lab.textContent = pct(v); lab.setAttribute("style", `fill:${v == null ? css("--muted") : inkOn(fill)}`);
-      g.append(lab);
-      hoverable(g, `${e.name} · ${r.label}`, st ? [
+      const cell = el("button", { type: "button", class: `cell${state.entry === e.name ? " sel" : ""}`,
+        style: `background:${fill};color:${v == null ? css("--muted") : inkOn(fill)}`, text: pct(v),
+        "aria-label": `${e.name}, ${r.short}: ${pct(v)} ${metricName(metric)}` });
+      hoverable(cell, `${e.name} · ${r.short}`, st ? [
         { value: pct(st.success_rate), label: "success" },
         { value: pct(st.mean_progress), label: "mean progress" },
         { value: pct(st.wrong_target_rate), label: "wrong target" },
         { value: num(st.mean_success_steps), label: "steps to success" },
       ] : [{ value: "–", label: "not run" }]);
-      g.addEventListener("click", () => { state.entry = e.name; render(); document.getElementById("episodes").scrollIntoView({ behavior: "smooth" }); });
-      svg.append(g);
-    });
-  });
-  return svg;
-}
-
-function countLines(runs, W) {
-  const counts = [...new Set(runs.flatMap(r => Object.keys(r.stats.per_count || {}).map(Number)))].sort((a, b) => a - b);
-  if (counts.length < 2) return null;
-  const H = 280, L = 44, R = 120, T = 12, B = 46;
-  const x = c => L + (counts.indexOf(c) / (counts.length - 1)) * (W - L - R);
-  const y = v => T + (1 - v) * (H - T - B);
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "Success rate by nail count, per run" });
-  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
-    svg.append(svgEl("line", { x1: L, x2: W - R, y1: y(t), y2: y(t), stroke: css(t === 0 ? "--axis" : "--grid"), "stroke-width": 1 }));
-    const tx = svgEl("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end" }); tx.textContent = pct(t); svg.append(tx);
-  }
-  for (const c of counts) { const tx = svgEl("text", { x: x(c), y: H - B + 18, "text-anchor": "middle" }); tx.textContent = c; svg.append(tx); }
-  const xl = svgEl("text", { x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle" }); xl.textContent = "nails per episode"; svg.append(xl);
-  const ends = [];
-  for (const r of runs) {
-    const pts = counts.filter(c => r.stats.per_count[c] != null).map(c => [x(c), y(r.stats.per_count[c].success_rate)]);
-    if (!pts.length) continue;
-    svg.append(svgEl("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: runColor(r.idx),
-      "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
-    for (const [px, py] of pts) svg.append(svgEl("circle", { cx: px, cy: py, r: 4, fill: runColor(r.idx), stroke: css("--surface-1"), "stroke-width": 2 }));
-    ends.push({ r, y: pts[pts.length - 1][1], x: pts[pts.length - 1][0] });
-  }
-  // Direct end labels for up to 4 runs (the legend above names them all).
-  if (ends.length <= 4) {
-    ends.sort((a, b) => a.y - b.y);
-    let last = -Infinity;
-    for (const e of ends) {
-      const ly = Math.max(e.y + 4, last + 14); last = ly;
-      const t = svgEl("text", { x: e.x + 10, y: ly, class: "label-strong" });
-      t.textContent = e.r.label.length > 16 ? e.r.label.slice(0, 15) + "…" : e.r.label; svg.append(t);
+      cell.addEventListener("click", () => {
+        hideTip(); state.entry = state.entry === e.name ? "__all__" : e.name; render();
+        $("episodes").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      g.append(cell);
     }
   }
-  // Crosshair: snaps to the nearest count, lists every run.
-  const hair = svgEl("line", { y1: T, y2: H - B, stroke: css("--axis"), "stroke-width": 1, visibility: "hidden" });
-  svg.append(hair);
-  const hit = svgEl("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" });
-  const move = ev => {
-    const box = svg.getBoundingClientRect(), sx = (ev.clientX - box.left) * (W / box.width);
-    const c = counts.reduce((best, k) => Math.abs(x(k) - sx) < Math.abs(x(best) - sx) ? k : best, counts[0]);
-    hair.setAttribute("x1", x(c)); hair.setAttribute("x2", x(c)); hair.setAttribute("visibility", "visible");
-    showTip(ev, `${c} nails`, runs.map(r => ({ color: runColor(r.idx), label: r.label,
-      value: r.stats.per_count[c] ? pct(r.stats.per_count[c].success_rate) : "–" })));
-  };
-  hit.addEventListener("pointermove", move);
-  hit.addEventListener("pointerleave", () => { hair.setAttribute("visibility", "hidden"); hideTip(); });
-  svg.append(hit);
-  return svg;
+  return g;
 }
 
-function legend(runs) {
-  return el("div", { class: "runs-pick", style: "margin:2px 0 8px" }, ...runs.map(r =>
-    el("span", {}, el("span", { class: "key", style: `background:${runColor(r.idx)}` }), " ", el("span", { text: r.label }))));
+// ---- episodes ------------------------------------------------------------------------------
+const FILTERS = [["all", "All"], ["disagree", "Runs disagree"], ["allfail", "All fail"], ["allsucc", "All succeed"]];
+function passes(filter, eps) {
+  const outs = eps.map(ep => ep ? (ep.success ? "s" : ep.wrong_target ? "w" : "f") : "-");
+  if (filter === "disagree") return !outs.every(o => o === outs[0]);
+  if (filter === "allfail") return outs.every(o => o === "f" || o === "w");
+  if (filter === "allsucc") return outs.every(o => o === "s");
+  return true;
 }
-
-// ---- tables ----------------------------------------------------------------------------------
-function runsTable(runs) {
-  const t = el("table");
-  t.append(el("thead", {}, el("tr", {}, ...["run", "checkpoint", "episodes", "success", "wrong target", "progress",
-    "steps to success", "entry mean", "time"].map((h, i) => el("th", { class: i > 1 ? "num" : "", text: h })))));
-  const body = el("tbody");
-  for (const r of runs) {
-    const kw = r.policy_kwargs || {};
-    const ckpt = kw.pretrained ? `${kw.pretrained}${kw.subfolder ? " / " + kw.subfolder : ""}${kw.revision ? " @" + kw.revision : ""}` : (r.policy || "");
-    body.append(el("tr", {},
-      el("td", {}, el("span", { class: "key", style: `background:${runColor(r.idx)}` }), " ", el("span", { text: r.label })),
-      el("td", { class: "muted", text: ckpt }),
-      el("td", { class: "num", text: r.stats.episodes }),
-      el("td", { class: "num", text: pct(r.stats.success_rate) }),
-      el("td", { class: "num", text: pct(r.stats.wrong_target_rate) }),
-      el("td", { class: "num", text: pct(r.stats.mean_progress) }),
-      el("td", { class: "num", text: num(r.stats.mean_success_steps) }),
-      el("td", { class: "num", text: pct(r.stats.entry_mean_success_rate) }),
-      el("td", { class: "num", text: r.seconds == null ? "–" : r.seconds < 60 ? `${Math.round(r.seconds)} s` : `${Math.round(r.seconds / 60)} min` })));
-  }
-  t.append(body);
-  return t;
-}
-
-function outcome(ep) {
-  if (!ep) return el("span", { class: "muted", text: "–" });
-  const [cls, icon, word] = ep.success ? ["good", "✓", "success"] : ep.wrong_target ? ["warning", "⚠", "wrong target"] : ["critical", "✗", "fail"];
-  return el("span", { class: `out ${cls}` }, el("span", { class: "icon", "aria-hidden": "true", text: icon }), el("span", { text: word }));
-}
-
-function episodeRows(s, runs) {
+function episodeRows(s, runs, entry = state.entry, filter = state.filter) {
   const rows = [];
   for (const e of s.entries) {
-    if (state.entry !== "__all__" && state.entry !== e.name) continue;
+    if (entry !== "__all__" && entry !== e.name) continue;
     for (let k = 0; k < e.episodes; k++) {
       const eps = runs.map(r => (r.episodes[e.name] || [])[k] || null);
-      const outs = eps.map(ep => ep ? (ep.success ? "s" : ep.wrong_target ? "w" : "f") : "-");
-      const agree = outs.every(o => o === outs[0]);
-      if (state.filter === "disagree" && agree) continue;
-      if (state.filter === "allfail" && !outs.every(o => o === "f" || o === "w")) continue;
-      if (state.filter === "allsucc" && !outs.every(o => o === "s")) continue;
+      if (!passes(filter, eps)) continue;
       const any = eps.find(Boolean);
-      rows.push({ entry: e.name, k, seed: any ? any.seed : e.seeds[0] + k, nails: any ? any.num_nails : null,
-        target: any ? any.target : null, eps });
+      rows.push({ entry: e.name, k, seed: any ? any.seed : e.seeds[0] + k, nails: any ? any.num_nails : null, eps });
     }
   }
   return rows;
 }
 
+function epCell(ep, r) {
+  if (!ep) return el("td", { class: "muted", text: "–" });
+  return el("td", {}, el("div", { class: "epc", style: `--c:${runVar(r.idx)}` }, outcome(ep),
+    el("span", { class: "mini", title: `progress ${pct(epProgress(ep))}` }, el("i", { style: `width:${epProgress(ep) * 100}%` })),
+    el("span", { class: "muted small", text: ep.sub_goals != null ? `${ep.sub_goals_done}/${ep.sub_goals}` : pct(ep.progress) }),
+    el("span", { class: "muted small", style: "text-align:right", text: ep.steps })));
+}
+
 function episodesCard(s, runs) {
-  const card = el("div", { class: "card wide", id: "episodes" });
-  card.append(el("h2", { text: "Episodes" }),
-    el("div", { class: "sub", text: "Every run plays the same seeded episodes, so each row is one episode across runs. Click a row to watch it in every run side by side." }));
-  const entrySel = el("select", { "aria-label": "Entry" }, el("option", { value: "__all__", text: "all entries" }),
-    ...s.entries.map(e => el("option", { value: e.name, text: e.name })));
-  entrySel.value = state.entry;
-  entrySel.addEventListener("change", () => { state.entry = entrySel.value; render(); });
-  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "Show episodes" });
-  for (const [v, t] of [["all", "all"], ["disagree", "runs disagree"], ["allfail", "all fail"], ["allsucc", "all succeed"]]) {
-    tabs.append(el("button", { type: "button", "aria-pressed": String(state.filter === v), text: t,
-      onclick: () => { state.filter = v; render(); } }));
-  }
+  const card = el("div", { class: "card", id: "episodes" });
+  const entryOpts = [{ value: "__all__", label: "All entries" }, ...s.entries.map(e => ({ value: e.name, label: e.name }))];
+  const entryPick = s.entries.length <= 6
+    ? seg(entryOpts, state.entry, v => { state.entry = v; render(); }, "Entry")
+    : (() => { const sel = el("select", { "aria-label": "Entry" }, ...entryOpts.map(o => el("option", { value: o.value, text: o.label })));
+        sel.value = state.entry; sel.addEventListener("change", () => { state.entry = sel.value; render(); }); return sel; })();
+  const filterPick = seg(FILTERS.map(([v, l]) => ({ value: v, label: l, n: episodeRows(s, runs, state.entry, v).length })),
+    state.filter, v => { state.filter = v; render(); }, "Show episodes");
+  card.append(el("div", { class: "card-head" },
+    el("div", {}, el("h2", { text: "Episodes" }),
+      el("div", { class: "sub", text: "Every run plays the same seeded episodes, so a row is one episode across runs. Click a row to watch them side by side." })),
+    el("div", { style: "display:flex;gap:10px;flex-wrap:wrap" }, entryPick, filterPick)));
   const rows = episodeRows(s, runs);
-  card.append(el("div", { class: "filters", style: "margin:10px 0" }, el("label", {}, "Entry ", entrySel), tabs,
-    el("span", { class: "muted", text: `${rows.length} episodes` })));
   const t = el("table");
   t.append(el("thead", {}, el("tr", {},
-    el("th", { text: "entry" }), el("th", { class: "num", text: "episode" }), el("th", { class: "num", text: "seed" }),
+    el("th", { text: "entry" }), el("th", { class: "num", text: "#" }), el("th", { class: "num", text: "seed" }),
     el("th", { class: "num", text: "nails" }),
-    ...runs.map(r => el("th", {}, el("span", { class: "key", style: `background:${runColor(r.idx)}` }), " ", el("span", { text: r.label }))))));
+    ...runs.map(r => el("th", { title: r.label }, el("span", { class: "dot", style: `--c:${runVar(r.idx)}` }), r.short,
+      el("span", { class: "muted", style: "font-weight:400", text: "  · progress · steps" }))))));
   const body = el("tbody");
   const MAX = 1500;
   for (const row of rows.slice(0, MAX)) {
     const sel = state.selected && state.selected.entry === row.entry && state.selected.k === row.k;
-    const tr = el("tr", { class: `ep${sel ? " selected" : ""}`, tabindex: "0" },
-      el("td", { text: row.entry }), el("td", { class: "num", text: row.k }), el("td", { class: "num muted", text: row.seed }),
-      el("td", { class: "num", text: row.nails ?? "–" }),
-      ...row.eps.map(ep => {
-        const td = el("td", {}, outcome(ep));
-        if (ep) td.append(el("span", { class: "muted", text: `  ${ep.steps} steps · ${ep.sub_goals_done}/${ep.sub_goals}` }));
-        return td;
-      }));
-    const open = () => { state.selected = { entry: row.entry, k: row.k }; openPlayer(row, runs); render(); };
+    const tr = el("tr", { class: `ep${sel ? " selected" : ""}`, tabindex: "0", "data-key": `${row.entry}#${row.k}` },
+      el("td", { text: row.entry }), el("td", { class: "num", text: row.k }), el("td", { class: "num muted mono", text: row.seed }),
+      el("td", { class: "num", text: row.nails ?? "–" }), ...row.eps.map((ep, j) => epCell(ep, runs[j])));
+    const open = () => openPlayer(row, runs);
     tr.addEventListener("click", open);
     tr.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
     body.append(tr);
   }
   t.append(body);
-  card.append(el("div", { class: "scroll" }, t));
-  if (rows.length > MAX) card.append(el("div", { class: "note", text: `showing the first ${MAX}; pick an entry to narrow down` }));
+  card.append(rows.length ? el("div", { class: "scroll" }, t) : el("div", { class: "empty", text: "No episodes match this filter." }));
+  if (rows.length > MAX) card.append(el("div", { class: "sub", style: "margin-top:24px", text: `showing the first ${MAX}; pick an entry to narrow down` }));
   return card;
 }
 
-// ---- side-by-side player ---------------------------------------------------------------------
-const player = document.getElementById("player");
-let videos = [];
-let closePlayer = function () {
-  videos.forEach(v => v.pause());
-  player.style.display = "none"; player.replaceChildren(); videos = [];
-  document.getElementById("app").classList.remove("player-open");
-};
-let openPlayer = function (row, runs) {
-  player.replaceChildren();
-  const range = el("input", { type: "range", min: 0, max: 1000, value: 0, "aria-label": "Scrub all videos" });
-  const time = el("span", { class: "muted", text: "0.0 s" });
-  const speed = el("select", { "aria-label": "Speed" }, ...[0.25, 0.5, 1, 2].map(v => el("option", { value: v, text: `${v}×` })));
-  speed.value = 1;
-  const playBtn = el("button", { type: "button", text: "Play" });
-  player.append(el("div", { class: "bar" },
-    el("span", { class: "title", text: `${row.entry} · episode ${row.k} · seed ${row.seed}${row.nails != null ? ` · ${row.nails} nails` : ""}` }),
-    playBtn, el("button", { type: "button", text: "Restart", onclick: () => { videos.forEach(v => { v.currentTime = 0; }); } }),
-    speed, range, time, el("button", { type: "button", text: "Close", onclick: () => { state.selected = null; closePlayer(); render(); } })));
-  const grid = el("div", { class: "videos" });
-  videos = [];
-  row.eps.forEach((ep, j) => {
-    const r = runs[j];
-    const cap = el("figcaption", {}, el("span", { class: "key", style: `background:${runColor(r.idx)}` }), el("span", { text: r.label }), outcome(ep),
-      ep ? el("span", { class: "muted", text: `${ep.steps} steps` }) : null);
-    if (ep && ep.video) {
-      const v = el("video", { src: ep.video, preload: "auto", muted: "", playsinline: "" });
-      v.muted = true;
-      videos.push(v);
-      grid.append(el("figure", {}, v, cap));
-    } else {
-      grid.append(el("figure", {}, el("div", { class: "empty", text: ep ? "no video recorded" : "not run" }), cap));
-    }
-  });
-  player.append(grid);
-  player.style.display = "block";
-  document.getElementById("app").classList.add("player-open");
-  // One clock for every video: episodes run at the same control rate, so time t is step t in all.
-  const longest = () => Math.max(0, ...videos.map(v => v.duration || 0));
-  const lead = () => videos.reduce((a, v) => (v.duration || 0) > (a?.duration || 0) ? v : a, videos[0]);
-  playBtn.addEventListener("click", () => {
-    const playing = videos.some(v => !v.paused);
-    videos.forEach(v => { if (playing) v.pause(); else if (v.currentTime < (v.duration || Infinity)) v.play(); });
-    playBtn.textContent = playing ? "Play" : "Pause";
-  });
-  speed.addEventListener("change", () => videos.forEach(v => { v.playbackRate = +speed.value; }));
-  range.addEventListener("input", () => {
-    const t = (+range.value / 1000) * longest();
-    videos.forEach(v => { v.currentTime = Math.min(t, (v.duration || t) - 0.001); });
-    time.textContent = `${t.toFixed(1)} s`;
-  });
-  videos.forEach(v => v.addEventListener("timeupdate", () => {
-    const l = lead();
-    if (v !== l || !longest()) return;
-    range.value = Math.round((v.currentTime / longest()) * 1000);
-    time.textContent = `${v.currentTime.toFixed(1)} s`;
-    for (const o of videos) if (o !== v && !o.paused && Math.abs(o.currentTime - v.currentTime) > 0.15 && o.currentTime < o.duration) o.currentTime = v.currentTime;
-  }));
-  videos.forEach(v => v.addEventListener("ended", () => { if (videos.every(o => o.paused || o.ended)) playBtn.textContent = "Play"; }));
-};
-
-// ---- page ------------------------------------------------------------------------------------
-function render() {
-  const content = document.getElementById("content");
-  content.replaceChildren();
-  if (!DATA.suites.length) {
-    document.getElementById("filters").style.display = "none";
-    content.append(el("div", { class: "empty", text: "No suite results found. Run a suite with python -m franka_sim.suite run …" }));
-    return;
+function runsDetails(runs) {
+  const d = el("details", { class: "card" }, el("summary", { text: "Run details" }));
+  const t = el("table");
+  t.append(el("thead", {}, el("tr", {}, ...["run", "checkpoint", "obs", "cameras", "action", "episodes", "success",
+    "wrong target", "progress", "steps to ✓", "time"].map((h, i) => el("th", { class: i > 4 ? "num" : "", text: h })))));
+  const body = el("tbody");
+  for (const r of runs) {
+    const kw = r.policy_kwargs || {}, st = r.settings || {};
+    const ckpt = kw.pretrained ? `${kw.pretrained}${kw.subfolder ? " / " + kw.subfolder : ""}${kw.revision ? " @" + kw.revision : ""}` : (r.policy || "");
+    body.append(el("tr", {},
+      el("td", { title: r.label }, el("span", { class: "dot", style: `--c:${runVar(r.idx)};margin-right:6px` }), r.short),
+      el("td", { class: "muted mono", text: ckpt }),
+      el("td", { text: st.obs_mode || "–" }), el("td", { text: (st.cameras || []).join(", ") || "–" }),
+      el("td", { text: st.action_mode || "–" }),
+      el("td", { class: "num", text: r.stats.episodes }), el("td", { class: "num", text: pct(r.stats.success_rate) }),
+      el("td", { class: "num", text: pct(r.stats.wrong_target_rate) }), el("td", { class: "num", text: pct(r.stats.mean_progress) }),
+      el("td", { class: "num", text: num(r.stats.mean_success_steps) }),
+      el("td", { class: "num", text: r.seconds == null ? "–" : r.seconds < 60 ? `${Math.round(r.seconds)} s` : `${Math.round(r.seconds / 60)} min` })));
   }
-  renderFilters();
-  const s = suite(), runs = shownRuns();
-  const head = el("div", { style: "margin-bottom:14px" }, el("h2", { text: s.name }),
-    el("div", { class: "sub", text: `${s.description ? s.description + " · " : ""}${s.entries.length} entries · ${s.entries.reduce((a, e) => a + e.episodes, 0)} episodes · fingerprint ${s.fingerprint}` }));
-  content.append(head);
-  if (s.runs.some(r => !r.matches_suite)) {
-    content.append(el("div", { class: "note", text: "Some runs were made with a different version of this suite and aren't comparable." }));
-  }
-  if (!runs.length) { content.append(el("div", { class: "empty", text: "Pick at least one run above." })); return; }
-
-  const top = Math.max(...runs.map(r => r.stats.success_rate));
-  const best = runs.filter(r => r.stats.success_rate === top);
-  const bestLabel = best.length > 2 ? `best: ${best.length} runs tied` : `best: ${best.map(r => r.label).join(", ")}`;
-  const grid = el("div", { class: "grid" });
-  const overview = el("div", { class: "card" }, el("h2", { text: "Suite success per run" }),
-    el("div", { class: "sub", text: "pooled over every episode of the suite" }),
-    el("div", { class: "kpis" },
-      el("div", { class: "kpi" }, el("div", { class: "v", text: pct(top) }), el("div", { class: "l", text: bestLabel })),
-      el("div", { class: "kpi" }, el("div", { class: "v", text: String(runs.length) }), el("div", { class: "l", text: "runs shown" }))),
-    rankedBars(runs, chartWidth()));
-  grid.append(overview);
-  const lines = countLines(runs, chartWidth());
-  if (lines) grid.append(el("div", { class: "card" }, el("h2", { text: "Success by nail count" }),
-    el("div", { class: "sub", text: "pooled over the suite's episodes with each count" }), legend(runs), lines));
-  grid.append(el("div", { class: "card wide" }, el("h2", { text: "Entries" }),
-    el("div", { class: "sub", text: "success rate per entry and run · click a cell to list its episodes" }),
-    el("div", { style: "overflow:auto; margin-top:8px" }, heatmap(s, runs))));
-  grid.append(el("div", { class: "card wide" }, el("h2", { text: "Runs" }), el("div", { class: "scroll", style: "max-height:none" }, runsTable(runs))));
-  grid.append(episodesCard(s, runs));
-  content.append(grid);
+  t.append(body);
+  d.append(el("div", { class: "tbl" }, t));
+  return d;
 }
 
-// Deep links: #suite=<name>&entry=<entry>&k=<episode>[&theme=dark|light] open that episode's
-// side-by-side player, so a comparison can be shared as a URL.
+// ---- page ----------------------------------------------------------------------------------
+function renderSuitePicker() {
+  const select = $("suite");
+  if (!select.options.length) {
+    DATA.suites.forEach((s, i) => select.append(el("option", { value: i, text: s.name })));
+    select.addEventListener("change", () => { state.suite = +select.value; initSuite(); writeHash(); render(); });
+  }
+  select.value = state.suite;
+  select.hidden = DATA.suites.length < 2;
+}
+
+function render() {
+  hideTip();
+  const content = $("content");
+  const scroll = scrollY;
+  content.replaceChildren();
+  if (!DATA.suites.length) {
+    $("suite").hidden = true;
+    content.append(el("div", { class: "empty" }, el("h2", { text: "No suite results here" }),
+      el("p", { text: "Point the report at the folder that holds the suite folders (each with a suite.lock.json), or run one with python -m franka_sim.suite run …" })));
+    return;
+  }
+  renderSuitePicker();
+  const s = suite(), runs = shownRuns();
+  content.append(suiteHead(s), runCards());
+  if (!runs.length) { content.append(el("div", { class: "empty", text: "Every run is hidden. Click a run above to show it." })); return; }
+
+  content.append(el("div", { class: "section-title" }, el("h2", { text: "Breakdown" }),
+    seg([{ value: "success", label: "Success" }, { value: "progress", label: "Progress" }], state.metric,
+      v => { state.metric = v; render(); }, "Metric")));
+  const grid = el("div", { class: "grid2" });
+  const hasCounts = runs.some(r => Object.keys(r.stats.per_count || {}).length > 1);
+  let lineHost = null;
+  if (hasCounts) {
+    lineHost = el("div");
+    grid.append(el("div", { class: "card" }, el("div", { class: "card-head" }, el("div", {},
+      el("h2", { text: "By nail count" }),
+      el("div", { class: "sub", text: `${metricName(state.metric)}, pooled over every episode with that many nails` }))), lineHost));
+  }
+  const heatCard = el("div", { class: "card", style: hasCounts ? "" : "grid-column:1/-1" },
+    el("div", { class: "card-head" }, el("div", {}, el("h2", { text: "By entry" }),
+      el("div", { class: "sub", text: `${metricName(state.metric)} per entry and run · click a cell to list its episodes` }))),
+    el("div", { style: "overflow:auto" }, heatmap(s, runs, state.metric)),
+    el("div", { class: "ramp" }, "0%", el("i", { style: `background:linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map(rampColor).join(",")})` }), "100%"));
+  grid.append(heatCard);
+  content.append(grid);
+  content.append(el("div", { class: "section-title" }), episodesCard(s, runs));
+  content.append(el("div", { style: "height:16px" }), runsDetails(runs));
+  if (lineHost) {
+    const svg = countLines(runs, Math.max(300, lineHost.clientWidth), state.metric);
+    if (svg) lineHost.append(svg);
+  }
+  window.scrollTo(0, scroll);
+}
+
+// ---- side-by-side player -------------------------------------------------------------------
+// One master clock drives every video. Episodes run at the same control rate (one frame per
+// step), so time t is the same step in every run. Each video is kept on the clock by nudging its
+// playbackRate (seeking only on large drift), and holds its last frame once its episode ended.
+const player = $("player");
+const P = { row: null, runs: [], tiles: [], t: 0, playing: false, rate: 1, loop: false, raf: 0, last: 0, aspect: 1, ui: {} };
+const vidTiles = () => P.tiles.filter(t => t.v);
+const longest = () => Math.max(0, ...vidTiles().map(t => t.dur));
+const fps0 = () => (vidTiles()[0] || { fps: 20 }).fps;
+const maxSteps = () => Math.max(0, ...P.tiles.filter(t => t.ep).map(t => t.ep.steps));
+
+function seekTile(tl, t) {
+  const target = Math.max(0, Math.min(t, tl.dur - 0.5 / tl.fps));
+  if (Math.abs(tl.v.currentTime - target) > 1e-3) tl.v.currentTime = target;
+}
+function play() {
+  const L = longest(); if (!L) return;
+  if (P.t >= L - 1e-3) P.t = 0;
+  P.playing = true; P.last = performance.now();
+  for (const tl of vidTiles()) {
+    tl.v.playbackRate = P.rate;
+    if (P.t < tl.dur) { seekTile(tl, P.t); tl.v.play().catch(() => {}); }
+  }
+  cancelAnimationFrame(P.raf); P.raf = requestAnimationFrame(tick); updateUI();
+}
+function pause() {
+  P.playing = false; cancelAnimationFrame(P.raf);
+  for (const tl of vidTiles()) { tl.v.pause(); seekTile(tl, P.t); }
+  updateUI();
+}
+function setTime(t) {
+  P.t = Math.max(0, Math.min(longest(), t));
+  for (const tl of vidTiles()) {
+    if (P.t >= tl.dur) tl.v.pause();
+    seekTile(tl, P.t);
+  }
+  P.last = performance.now(); updateUI();
+}
+function stepFrames(n) { if (P.playing) pause(); const f = fps0(); setTime((Math.floor(P.t * f + 1e-6) + n + 0.5) / f); }
+function tick(now) {
+  if (!P.playing) return;
+  const dt = Math.min(0.1, (now - P.last) / 1000); P.last = now;
+  P.t += dt * P.rate;
+  const L = longest();
+  if (P.t >= L) {
+    if (P.loop) { P.t = 0; vidTiles().forEach(tl => seekTile(tl, 0)); }
+    else { P.t = L; pause(); return; }
+  }
+  for (const tl of vidTiles()) {
+    const v = tl.v;
+    if (P.t >= tl.dur) { if (!v.paused) { v.pause(); seekTile(tl, tl.dur); } continue; }
+    if (v.readyState < 2 || v.seeking) continue;
+    if (v.paused) { seekTile(tl, P.t); v.playbackRate = P.rate; v.play().catch(() => {}); continue; }
+    const drift = v.currentTime - P.t;
+    if (Math.abs(drift) > 0.3) { v.currentTime = P.t; v.playbackRate = P.rate; }
+    else v.playbackRate = P.rate * Math.min(1.15, Math.max(0.85, 1 - 1.5 * drift));
+  }
+  updateUI();
+  P.raf = requestAnimationFrame(tick);
+}
+function updateUI() {
+  const u = P.ui; if (!u.range) return;
+  const L = longest(), f = fps0();
+  if (document.activeElement !== u.range || !u.dragging) u.range.value = L ? Math.round((P.t / L) * 1000) : 0;
+  u.time.textContent = `step ${Math.min(maxSteps(), Math.floor(P.t * f + 1e-6))} / ${maxSteps()}  ·  ${P.t.toFixed(1)} s`;
+  u.play.textContent = P.playing ? "❚❚" : "▶";
+  u.play.setAttribute("aria-label", P.playing ? "Pause" : "Play");
+  for (const tl of P.tiles) if (tl.v) tl.fig.classList.toggle("ended", P.t >= tl.dur - 0.75 / tl.fps);
+}
+function renderMarks() {
+  const L = longest(), box = P.ui.marks; if (!box) return;
+  box.replaceChildren();
+  for (const tl of vidTiles()) {
+    const [, icon, word] = outKind(tl.ep);
+    const m = el("span", { class: "tl-mark", style: `--c:${runVar(tl.r.idx)};left:${(tl.dur / L) * 100}%` });
+    hoverable(m, tl.r.short, [{ value: icon, label: `${word} at step ${tl.ep.steps}` }]);
+    box.append(m);
+  }
+}
+function fitGrid() {
+  if (player.hidden || !P.ui.stage) return;
+  const stage = P.ui.stage, n = Math.max(1, P.tiles.length), gap = 12, cap = 37, a = P.aspect || 1;
+  const W = stage.clientWidth - 32, H = stage.clientHeight - 32;
+  let best = { s: 0, c: 1 };
+  for (let c = 1; c <= n; c++) {
+    const rows = Math.ceil(n / c);
+    const s = Math.min((W - (c - 1) * gap) / c, ((H - (rows - 1) * gap) / rows - cap) * a);
+    if (s > best.s) best = { s, c };
+  }
+  P.ui.grid.style.gridTemplateColumns = `repeat(${best.c}, ${Math.max(160, Math.floor(best.s))}px)`;
+  P.ui.grid.style.setProperty("--ar", a);
+}
+
+function navRows() {
+  const s = suite();
+  let rows = episodeRows(s, P.runs);
+  if (!rows.some(r => r.entry === P.row.entry && r.k === P.row.k)) rows = episodeRows(s, P.runs, "__all__", "all");
+  return rows;
+}
+function unloadVideos() { for (const tl of vidTiles()) { tl.v.pause(); tl.v.removeAttribute("src"); tl.v.load(); } }
+
+function openPlayer(row, runs, autoplay = true) {
+  hideTip();
+  cancelAnimationFrame(P.raf); unloadVideos();
+  Object.assign(P, { row, runs, t: 0, playing: false, ui: {} });
+  state.selected = { entry: row.entry, k: row.k };
+  const nav = navRows(), pos = nav.findIndex(r => r.entry === row.entry && r.k === row.k);
+  const go = d => { const r = nav[pos + d]; if (r) openPlayer(r, runs, P.playing || autoplay); };
+
+  P.tiles = row.eps.map((ep, j) => {
+    const r = runs[j];
+    const fig = el("figure", { class: "tile", style: `--c:${runVar(r.idx)}` });
+    const frame = el("div", { class: "frame" });
+    const tl = { fig, ep, r, v: null, dur: ep ? (ep.steps + 1) / 20 : 0, fps: 20 };
+    fig.append(el("figcaption", {}, el("span", { class: "dot" }), el("b", { text: r.short, title: r.label }), outcome(ep),
+      ep ? el("span", { class: "muted", text: `${ep.sub_goals_done ?? "–"}/${ep.sub_goals ?? "–"} · ${ep.steps} steps` }) : null), frame);
+    if (ep && ep.video) {
+      const v = el("video", { src: ep.video, preload: "auto", playsinline: "", muted: "" });
+      v.muted = true; tl.v = v;
+      const [cls, icon, word] = outKind(ep);
+      frame.append(v, el("div", { class: `end-badge ${cls}` }, el("span", { class: "icon", text: icon }), ` ${word} · step ${ep.steps}`));
+      v.addEventListener("loadedmetadata", () => {
+        if (isFinite(v.duration) && v.duration > 0) { tl.dur = v.duration; tl.fps = (ep.steps + 1) / v.duration; }
+        if (v.videoWidth && v.videoHeight && P.aspect !== v.videoWidth / v.videoHeight) { P.aspect = v.videoWidth / v.videoHeight; fitGrid(); }
+        renderMarks(); updateUI();
+      });
+    } else {
+      frame.append(el("div", { class: "novideo", text: ep ? "no video recorded" : "not run" }));
+    }
+    return tl;
+  });
+
+  const u = P.ui;
+  u.play = el("button", { type: "button", class: "play", onclick: () => P.playing ? pause() : play() });
+  u.range = el("input", { type: "range", min: 0, max: 1000, value: 0, "aria-label": "Scrub all videos" });
+  u.range.addEventListener("pointerdown", () => { u.dragging = true; });
+  u.range.addEventListener("pointerup", () => { u.dragging = false; });
+  u.range.addEventListener("input", () => setTime((+u.range.value / 1000) * longest()));
+  u.marks = el("div", { style: "position:absolute;inset:0;pointer-events:auto" });
+  u.time = el("span", { class: "pl-time" });
+  u.stage = el("div", { class: "pl-stage" });
+  u.grid = el("div", { class: "pl-grid" }, ...P.tiles.map(t => t.fig));
+  u.stage.append(u.grid);
+  const speed = seg([0.5, 1, 2, 4].map(v => ({ value: v, label: `${v}×` })), P.rate, v => {
+    P.rate = v; vidTiles().forEach(tl => { tl.v.playbackRate = v; });
+    speed.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String([0.5, 1, 2, 4][i] === v)));
+  }, "Speed");
+  const loop = el("button", { type: "button", "aria-pressed": String(P.loop), text: P.loop ? "Loop on" : "Loop off" });
+  loop.addEventListener("click", () => { P.loop = !P.loop; loop.textContent = P.loop ? "Loop on" : "Loop off"; loop.setAttribute("aria-pressed", String(P.loop)); });
+  const noVideo = !vidTiles().length;
+
+  const panel = el("div", { class: "pl-panel" },
+    el("div", { class: "pl-head" },
+      el("div", { class: "pl-title" }, `${row.entry} · episode ${row.k}`,
+        el("span", { class: "muted", text: `seed ${row.seed}${row.nails != null ? ` · ${row.nails} nails` : ""}` })),
+      el("span", { class: "spacer" }),
+      el("div", { class: "pl-nav" },
+        el("button", { type: "button", text: "‹ Prev", disabled: pos <= 0 ? "" : null, onclick: () => go(-1), title: "Previous episode ( [ )" }),
+        el("span", { class: "muted small", text: pos >= 0 ? `${pos + 1} / ${nav.length}` : "" }),
+        el("button", { type: "button", text: "Next ›", disabled: pos < 0 || pos >= nav.length - 1 ? "" : null, onclick: () => go(1), title: "Next episode ( ] )" }),
+        el("button", { type: "button", class: "icon-btn", "aria-label": "Close", title: "Close (Esc)", text: "✕", onclick: closePlayer }))),
+    u.stage,
+    el("div", { class: "pl-controls" },
+      u.play,
+      el("button", { type: "button", text: "◀︎ 1", title: "Back one step (←)", onclick: () => stepFrames(-1) }),
+      el("button", { type: "button", text: "1 ▶︎", title: "Forward one step (→)", onclick: () => stepFrames(1) }),
+      el("div", { class: "timeline" }, u.marks, u.range),
+      u.time, speed, loop),
+    el("div", { class: "pl-keys" }, el("kbd", { text: "Space" }), " play/pause  ", el("kbd", { text: "←" }), el("kbd", { text: "→" }),
+      " step  ", el("kbd", { text: "Shift" }), "+", el("kbd", { text: "←" }), el("kbd", { text: "→" }), " 1 s  ",
+      el("kbd", { text: "[" }), el("kbd", { text: "]" }), " prev/next episode  ", el("kbd", { text: "Esc" }), " close  · the ticks on the timeline mark where each run's episode ended"));
+  if (noVideo) [u.play, u.range].forEach(b => { b.disabled = true; });
+  P.go = go;
+  player.replaceChildren(el("div", { class: "pl-backdrop", onclick: closePlayer }), panel);
+  player.hidden = false;
+  document.body.classList.add("modal-open");
+  fitGrid(); renderMarks(); updateUI(); writeHash(); markSelected();
+  if (autoplay && !noVideo) play();
+}
+function closePlayer() {
+  cancelAnimationFrame(P.raf); P.playing = false; unloadVideos();
+  player.hidden = true; player.replaceChildren(); P.tiles = []; P.ui = {};
+  document.body.classList.remove("modal-open");
+  state.selected = null; hideTip();
+  if (DATA.suites.length) writeHash();
+  markSelected();
+}
+function markSelected() {
+  const key = state.selected ? `${state.selected.entry}#${state.selected.k}` : null;
+  document.querySelectorAll("tr.ep").forEach(tr => tr.classList.toggle("selected", tr.dataset.key === key));
+}
+document.addEventListener("keydown", ev => {
+  if (player.hidden || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const k = ev.key;
+  if (k === "Escape") closePlayer();
+  else if (k === " " && ev.target.tagName !== "BUTTON") { P.playing ? pause() : play(); }
+  else if (k === "ArrowRight") stepFrames(ev.shiftKey ? Math.round(fps0()) : 1);
+  else if (k === "ArrowLeft") stepFrames(ev.shiftKey ? -Math.round(fps0()) : -1);
+  else if (k === "]") P.go(1);
+  else if (k === "[") P.go(-1);
+  else if (k === "Home") setTime(0);
+  else return;
+  ev.preventDefault();
+});
+
+// ---- deep links ----------------------------------------------------------------------------
+// #suite=<name>&entry=<entry>&k=<episode>[&theme=dark|light] opens that episode's player, so a
+// comparison can be shared as a URL.
 function rowFor(s, runs, entry, k) {
   const e = s.entries.find(x => x.name === entry);
-  if (!e || k < 0 || k >= e.episodes) return null;
+  if (!e || !(k >= 0) || k >= e.episodes) return null;
   const eps = runs.map(r => (r.episodes[e.name] || [])[k] || null), any = eps.find(Boolean);
   return { entry, k, seed: any ? any.seed : e.seeds[0] + k, nails: any ? any.num_nails : null, eps };
 }
 function writeHash() {
+  if (!DATA.suites.length) return;
   const p = new URLSearchParams({ suite: suite().name });
   if (state.selected) { p.set("entry", state.selected.entry); p.set("k", state.selected.k); }
+  if (document.documentElement.dataset.theme) p.set("theme", document.documentElement.dataset.theme);
   history.replaceState(null, "", `#${p}`);
 }
 function readHash() {
@@ -699,21 +1005,18 @@ function readHash() {
   if (p.get("theme")) document.documentElement.dataset.theme = p.get("theme");
   const i = DATA.suites.findIndex(x => x.name === p.get("suite"));
   if (i >= 0) state.suite = i;
-  initSuite();
-  if (p.get("entry") && p.get("k") != null) state.selected = { entry: p.get("entry"), k: +p.get("k") };
+  return p;
 }
-const _openPlayer = openPlayer, _closePlayer = closePlayer;
-openPlayer = (row, runs) => { _openPlayer(row, runs); writeHash(); };
-closePlayer = () => { _closePlayer(); if (DATA.suites.length) writeHash(); };
 
-readHash();
+const hash = readHash();
+if (DATA.suites.length) initSuite();
 render();
-if (state.selected) {
-  const row = rowFor(suite(), shownRuns(), state.selected.entry, state.selected.k);
-  if (row) openPlayer(row, shownRuns()); else state.selected = null;
+if (DATA.suites.length && hash.get("entry") && hash.get("k") != null) {
+  const row = rowFor(suite(), shownRuns(), hash.get("entry"), +hash.get("k"));
+  if (row) openPlayer(row, shownRuns(), false);
 }
 let resizeTimer;
-addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 150); });
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { render(); fitGrid(); }, 150); });
 </script>
 </body>
 </html>

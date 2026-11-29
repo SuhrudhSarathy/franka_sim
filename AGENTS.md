@@ -212,7 +212,13 @@ Scripts (`scripts/`):
 - Colors are the dataviz reference palette's roles, as CSS variables with light and dark values
   (`--s1`..`--s8` for runs, `--good`/`--warning`/`--critical` for outcomes, a blue sequential ramp
   for the heatmap). A run's color is fixed by its index in the label-sorted run list, never by
-  rank or by which runs are shown. At most `SLOTS = 8` runs are shown at once, one per color.
+  rank or by which runs are shown. Runs are sorted naturally by label (`_natural_key`: 50ep < 200ep <
+  500ep). At most `SLOTS = 8` runs are shown at once, one per color.
+- Run names are shown short: `shortNames` strips the prefix/suffix all of a suite's labels share
+  (on `_`/`-`/`.` boundaries) and the page prints the shared part once. Full labels stay in tooltips.
+- The player is a full-screen modal driven by one master clock (`P.t`): each video is held on it by
+  nudging `playbackRate` (seeking only past 0.3 s of drift) and freezes on its last frame when its
+  episode ended. Never sync by seeking videos to each other on `timeupdate`; that stuttered.
 - Outcomes are never color alone: success / wrong target / fail always carry an icon and a word.
 - Deep links are part of the interface: `#suite=<name>&entry=<entry>&k=<episode>[&theme=...]`.
   Don't rename these keys; links get pasted into notes.
@@ -306,7 +312,11 @@ Scripts (`scripts/`):
       --window-size=1400,1300 --virtual-time-budget=5000 --screenshot=/tmp/shot.png \
       "file:///tmp/r/index.html#suite=<suite>&entry=<entry>&k=1&theme=dark"
   ```
-  Check light, dark, and the player (deep link with `entry` and `k`). A 2-entry suite of
+  Check light, dark, and the player (deep link with `entry` and `k`). Headless screenshots can't
+  show playback; to check sync, start Chrome with `--remote-debugging-port` and
+  `--autoplay-policy=no-user-gesture-required`, then evaluate `openPlayer(...)` and read
+  `P.t` vs each `video.currentTime` over CDP (Node 22+ has `fetch` and `WebSocket` built in).
+  `--dump-dom` with videos playing never returns. A 2-entry suite of
   `hammer_nails_long` at 5 episodes takes 15-40 s per policy on the Mac (failures run to the horizon); a 20 mm bias fails
   every hammer episode, 8 mm succeeds.
 - **Recording:** `collect_demos` keeps the reset info and the step info separate. Mixing them once
