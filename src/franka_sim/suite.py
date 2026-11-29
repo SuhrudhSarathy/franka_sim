@@ -399,13 +399,15 @@ def main(argv: list[str] | None = None) -> Any:
     if defaults.get("tasks") and other:
         print(f"note: the policy was trained on {defaults['tasks']}; the suite also has {other}")
     try:
-        return run_suite(suite, factory, out_dir=args.out, label=args.label or _default_label(args.policy, policy_kwargs),
-                         settings=settings, backend=args.backend, videos=not args.no_videos,
-                         video_camera=args.video_camera, overwrite=args.overwrite,
-                         run_info={"policy": args.policy, "policy_kwargs": policy_kwargs,
-                                   "settings_from_policy": from_policy})
+        summary = run_suite(suite, factory, out_dir=args.out, label=args.label or _default_label(args.policy, policy_kwargs),
+                            settings=settings, backend=args.backend, videos=not args.no_videos,
+                            video_camera=args.video_camera, overwrite=args.overwrite,
+                            run_info={"policy": args.policy, "policy_kwargs": policy_kwargs,
+                                      "settings_from_policy": from_policy})
     except SuiteError as e:
         raise SystemExit(str(e)) from None
+    print(f"compare runs: uv run python -m franka_sim.report {args.out} --serve")
+    return summary
 
 
 if __name__ == "__main__":

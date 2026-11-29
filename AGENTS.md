@@ -23,7 +23,7 @@ The benchmark measures three things:
 
 ```sh
 uv sync --extra lerobot --extra video --extra server   # all extras except warp; Python 3.12, uv-managed
-uv run --extra lerobot --extra server pytest -q        # full suite, ~60-100 s on CPU (106 tests); run before every commit
+uv run --extra lerobot --extra server pytest -q        # full suite, ~75-100 s on CPU (149 tests); run before every commit
 uv run --extra server mjpython scripts/serve.py --task hammer_nails   # proxy robot + MuJoCo viewer (macOS: mjpython)
 uv run --extra teleop mjpython scripts/dagger.py teleop --task peg_insertion --viewer \
     --policy franka_sim.dagger.toy:biased_expert --obs-mode privileged   # try HG-DAgger
@@ -57,6 +57,7 @@ uv run --extra video python scripts/make_videos.py --envs hammer_nails_long --ep
 | `policies/` | scripted experts: waypoint state machines emitting `ee_pose` actions. `make_policy(env)` picks the expert by task class. `savannah.py`: savannah checkpoints as policies (optional, imports savannah lazily; `eval_defaults` reads the checkpoint's eval settings) |
 | `factories.py` | `load_factory(spec)`: `scripted`, aliases (`savannah`), `module:factory`, `remote:ws://...` (only that one needs the server extra) |
 | `suite.py` | evaluation suites: YAML entries (task, task overrides, episodes) with seeds fixed by entry name, a fingerprint lock per results dir, per-entry + pooled stats, every episode on video (`python -m franka_sim.suite show/run`); examples in `suites/` |
+| `report.py` | `python -m franka_sim.report <results> [--serve]`: `collect` (every suite + run under a results folder, episodes aligned by index, videos as paths relative to the page) -> `render` (one self-contained HTML page: hand-written SVG charts, episode table, synced side-by-side player, `#suite=&entry=&k=` deep links). No network or extra deps |
 | `evaluate.py` | the benchmark CLI (`python -m franka_sim.evaluate`; `scripts/evaluate.py` wraps it): flags > factory `eval_defaults` > built-ins, `--videos` |
 | `masks.py` | exact, amodal binary target masks via segmentation rendering (~1 ms per 256² frame) |
 | `recording.py` | `DemoWriter`/`collect_demos`: batched collection into robomimic-style HDF5, with full simulator states |

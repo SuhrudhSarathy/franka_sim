@@ -526,6 +526,28 @@ uv run python -m franka_sim.suite run suites/hammer_counts.yaml --policy savanna
   * `entries/<entry>/videos/episode_<k>_seed<seed>_<success|fail>.mp4` is every episode; pass
     `--no-videos` to skip them.
 
+#### Comparing runs in the browser
+
+```sh
+uv run python -m franka_sim.report results            # writes results/index.html
+uv run python -m franka_sim.report results --serve    # ...and serves it on http://localhost:8000
+```
+
+`franka_sim.report` turns every suite under a results folder into one self-contained HTML page
+that works offline and can be opened straight from disk. Every run of a suite plays the same
+episodes, so the page lines runs up episode by episode. For each suite it shows:
+
+* pooled success per run (ranked bars and a table), and success by nail count;
+* an entry x run heatmap (click a cell to list that entry's episodes);
+* every episode as a row with one column per run, filterable to episodes where the runs disagree,
+  all fail, or all succeed;
+* a side-by-side player: click an episode to watch that seed in every run at once, on one clock.
+
+The URL hash (`#suite=<name>&entry=<entry>&k=<episode>`) opens a given episode's comparison, so
+it can be shared. Videos are linked by relative path, so keep the page inside the results folder
+(the default) or serve the folder. Rerun the command after new runs finish; unfinished runs (no
+`suite.json` yet) are skipped.
+
 ### Evaluating a savannah policy
 
 `franka_sim.policies.savannah` runs policies trained with
@@ -592,6 +614,8 @@ src/franka_sim/
                     remote.py (policy server + RemotePolicy), toy.py (a biased learner to try it)
   ik.py             damped-least-squares IK (start-pose sampling) and quaternion helpers
   benchmark.py      benchmark suite, seeds, observation protocol, evaluation loop
+  suite.py          evaluation suites: YAML entries, name-derived seeds, fingerprint lock, pooled stats
+  report.py         web report over a results folder: per-run charts, episode table, side-by-side videos
   masks.py          binary target masks from segmentation rendering
   backends/         cpu.py (MuJoCo), warp.py (MuJoCo Warp)
   tasks/            reach, hammer_nails, buttons, insertion.py (pegs, gears, kitting, pcb); objects.py = assets
