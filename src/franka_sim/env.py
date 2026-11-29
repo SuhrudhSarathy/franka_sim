@@ -159,11 +159,12 @@ class FrankaEnv:
         self.controller.reset(ids, qpos[:, self.arm_qadr])
         self.elapsed_steps[ids] = 0
 
+        # Before observing, so the reset observation's ``gripper_command`` is the new episode's.
+        self.last_command["gripper"][ids] = 0.0
         obs = self._observe()
         self.last_command["joint_pos"][ids] = qpos[:, self.arm_qadr]
         self.last_command["ee_pose"][ids] = np.concatenate([obs["ee_pos"], obs["ee_quat"]], -1)[ids]
         self.last_command["delta_ee_pose"][ids] = 0.0
-        self.last_command["gripper"][ids] = 0.0
         return obs, self._info()
 
     def step(self, action: np.ndarray, action_mode: str | None = None):
@@ -245,6 +246,10 @@ class FrankaEnv:
             "joint_pos": qpos[:, self.arm_qadr],
             "joint_vel": qvel[:, self.arm_dadr],
             "gripper_width": qpos[:, self.finger_qadr].sum(-1, keepdims=True),
+            # The gripper closure command in force (0 open .. 1 closed; 0 after reset): unlike the
+            # width, it is known to a policy even when an object blocks the fingers, and it tells a
+            # policy what a human set during a takeover.
+            "gripper_command": self.last_command["gripper"][:, None].copy(),
             "ee_pos": site_xpos[:, self.ee_site],
             "ee_quat": np.stack([mat_to_quat(m) for m in site_xmat[:, self.ee_site]]),
         }

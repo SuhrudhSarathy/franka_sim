@@ -78,8 +78,9 @@ After every step, `env.last_command` holds the command in each representation (`
 
 ### Observations
 
-`joint_pos`, `joint_vel`, `gripper_width`, `ee_pos`, `ee_quat` (wxyz), any task-specific keys, and
-`rgb_<camera>` for each requested camera.
+`joint_pos`, `joint_vel`, `gripper_width`, `gripper_command` (the gripper closure command in force,
+0 after reset), `ee_pos`, `ee_quat` (wxyz), any task-specific keys, and `rgb_<camera>` for each
+requested camera.
 
 | camera | view |
 |---|---|
@@ -462,7 +463,8 @@ mask = env.render_target_mask("top", env_id=0)  # (H, W) uint8 0/255, or None
 ## Benchmark
 
 `franka_sim.benchmark` defines the suite: the 11 single and long tasks above. It also fixes the
-evaluation protocol, and `scripts/evaluate.py` runs it:
+evaluation protocol, and `franka_sim.evaluate` runs it (`python -m franka_sim.evaluate` from any
+environment with franka_sim installed, or `scripts/evaluate.py` here):
 
 ```sh
 # the scripted expert with privileged state: 100 % on every task (upper bound, sanity check)
@@ -471,14 +473,83 @@ uv run python scripts/evaluate.py --policy scripted
 # your policy: a factory make(env, **kwargs) returning an object with reset(env_ids, obs) / act(obs)
 uv run python scripts/evaluate.py --policy my_pkg.policies:make --policy-kwargs '{"ckpt": "run1"}' \
     --episodes 50 --cameras front wrist --mask-camera top
+
+# also record the first 4 episodes of each task (needs the video extra)
+uv run --extra video python scripts/evaluate.py --policy scripted --videos 4
 ```
+
+A flag you pass always wins. Otherwise, if the factory has an `eval_defaults(**policy_kwargs)`
+attribute, its values fill the rest (tasks, action mode, cameras, mask camera, image size, task
+kwargs, obs mode): a policy can carry the settings it was trained with. Videos go to
+`results/eval_videos/<task>/episode_<k>_<success|fail>.mp4`.
+
+### Evaluation suites
+
+A suite is a YAML file of named entries, each a task with fixed task overrides and an episode count.
+It defines *which episodes* are played and nothing else: the policy or checkpoint is given when it's
+run, so every checkpoint can be scored on the same suite, and one checkpoint on many suites.
+
+```yaml
+# suites/hammer_counts.yaml
+name: hammer_counts
+defaults:
+  episodes: 50
+entries:
+  - name: long_3nails
+    task: hammer_nails_long
+    task_kwargs: {num_nails: 3}
+  - name: long_10nails
+    task: hammer_nails_long
+    task_kwargs: {num_nails: 10}
+```
+
+```sh
+uv run python -m franka_sim.suite show suites/hammer_counts.yaml        # entries and their seeds
+uv run python -m franka_sim.suite run suites/hammer_counts.yaml --policy savannah \
+    --policy-kwargs '{"pretrained": "user/run", "subfolder": "best_model_success"}'
+```
+
+* **Fixed episodes.** Episode `k` of an entry is reset with `entry_seed(name) + k`, plus the
+  benchmark's options for episode `k` (balanced targets, cycled nail counts). `entry_seed` comes
+  from the entry's name alone, so entries can be added, removed or reordered without changing the
+  others, and renaming an entry gives it new episodes. Seeds can't be set in the file. Every run
+  uses 10 parallel envs, so a checkpoint's numbers are also identical on every rerun.
+* **Suites don't change under results.** The first run writes the suite's fingerprint to
+  `results/<suite>/suite.lock.json`, and runs of a changed suite under the same name are refused.
+  To change a suite, give it a new name.
+* **Outputs**, under `results/<suite>/<run label>/` (the label defaults to the checkpoint name):
+  * `suite.json` holds the pooled suite stats over every episode: success, wrong-target rate,
+    progress, steps to success, the mean of the entries' success rates, and per-task and per-count
+    breakdowns. It also has per-entry summaries and run info.
+  * `entries/<entry>/stats.json` and `episodes.csv` give each entry's stats and one row per
+    episode: seed, options, outcome, sub-goals and steps.
+  * `entries/<entry>/videos/episode_<k>_seed<seed>_<success|fail>.mp4` is every episode; pass
+    `--no-videos` to skip them.
+
+### Evaluating a savannah policy
+
+`franka_sim.policies.savannah` runs policies trained with
+[savannah](https://github.com/SuhrudhSarathy/savannah) (a Hub repo id or a local checkpoint). savannah
+is optional and imported only by this policy, so run it from savannah's environment, where franka_sim is
+installed. The task, action mode, cameras, mask camera, image size and task kwargs come from the
+checkpoint:
+
+```sh
+cd ~/savannah && uv run python -m franka_sim.evaluate --policy savannah \
+    --policy-kwargs '{"pretrained": "user/run", "subfolder": "best_model_success"}' --episodes 50 --videos 4
+
+# the same policy in DAgger or served from a GPU box: --policy savannah / --policy franka_sim.policies.savannah:make
+```
+
+Policy kwargs: `pretrained`, `subfolder` (`best_model`, `best_model_success`, `latest`), `revision`,
+`device`, `execute_steps` (actions run from each predicted chunk, default 8), `use_ema`, `seed`.
 
 * **Fixed evaluation episodes.** Episode `k` is reset with seed `EVAL_SEED + k` (100 000 + k).
   Single variants also get target `k % num_targets`. Every policy faces the same layouts and
   conditions, and the targets are balanced. Demonstrations must use seeds below `EVAL_SEED`, and
   `build_datasets.py` checks this.
 * **What the policy sees.** In the default `vision` mode, a policy gets robot proprioception
-  (`joint_pos`, `joint_vel`, `gripper_width`, `ee_pos`, `ee_quat`), `rgb_<camera>`, `instruction`,
+  (`joint_pos`, `joint_vel`, `gripper_width`, `gripper_command`, `ee_pos`, `ee_quat`), `rgb_<camera>`, `instruction`,
   and with `--mask-camera` also `target_mask`. `privileged` mode adds the simulator's object state,
   which is only for oracle baselines. Actions default to `delta_ee_pose`; pass `--action-mode` to change
   it.

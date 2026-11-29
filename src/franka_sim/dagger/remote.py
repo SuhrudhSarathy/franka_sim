@@ -21,12 +21,13 @@ and ``act`` (``obs``) forward to the policy. Each connection gets its own policy
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 
 import numpy as np
+
+from franka_sim.factories import FACTORY_ALIASES, load_factory  # noqa: F401  (re-exported)
 
 from franka_sim.server.protocol import pack, unpack
 
@@ -49,21 +50,6 @@ class EnvSpec:
         return cls(task=env.task.name, action_mode=env.action_mode, action_dim=env.action_dim,
                    num_envs=env.num_envs, cameras=list(env.cameras), image_size=list(env.image_size),
                    control_dt=env.control_dt, instruction_example=env.instructions()[0])
-
-
-def load_factory(spec: str, kwargs: dict | None = None) -> Callable:
-    """``"module.path:factory"``, ``"scripted"`` or ``"remote:ws://host:port"`` -> ``factory(env)``."""
-    kwargs = dict(kwargs or {})
-    if spec == "scripted":
-        from franka_sim.policies import make_policy
-
-        return partial(make_policy, **kwargs)
-    if spec.startswith("remote:"):
-        return remote_factory(spec[len("remote:"):], **kwargs)
-    module, sep, name = spec.partition(":")
-    if not sep:
-        raise ValueError(f"policy must be 'scripted', 'remote:ws://...' or 'module.path:factory', got {spec!r}")
-    return partial(getattr(importlib.import_module(module), name), **kwargs)
 
 
 class RemotePolicy:

@@ -195,3 +195,19 @@ def test_delta_ee_pose_rotation_pivots_on_the_gripper_tip_without_drift():
         p_cmd, _ = env.controller.commanded_pose(0)
         assert np.linalg.norm(p_cmd - p_start) < 2e-3  # the joint command follows within IK accuracy
     env.close()
+
+
+def test_gripper_command_is_observed_and_reset_per_env():
+    env = franka_sim.make("reach", num_envs=2, seed=0)
+    obs, _ = env.reset()
+    assert obs["gripper_command"].shape == (2, 1)
+    np.testing.assert_array_equal(obs["gripper_command"], 0.0)
+
+    action = np.zeros((2, env.action_dim))
+    action[:, -1] = [0.7, 1.5]  # the command in force is the clipped closure
+    obs, *_ = env.step(action)
+    np.testing.assert_allclose(obs["gripper_command"][:, 0], [0.7, 1.0])
+
+    obs, _ = env.reset(env_ids=[0])  # only the reset env goes back to open
+    np.testing.assert_allclose(obs["gripper_command"][:, 0], [0.0, 1.0])
+    env.close()

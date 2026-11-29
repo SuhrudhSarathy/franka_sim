@@ -50,7 +50,7 @@ from franka_sim.recording import _progress_bar, dataset_info, iter_episodes
 
 MASK_KEY = "observation.images.target_mask"
 
-ROBOT_KEYS = {"joint_pos", "joint_vel", "gripper_width", "ee_pos", "ee_quat"}
+ROBOT_KEYS = {"joint_pos", "joint_vel", "gripper_width", "gripper_command", "ee_pos", "ee_quat"}
 JOINT_NAMES = [f"joint{i}" for i in range(1, 8)]
 
 

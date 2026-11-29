@@ -1,0 +1,20 @@
+# hammer_nails_long at fixed nail counts inside and outside a 2-6 nail training range.
+# Seeds come from the entry names (see franka_sim/suite.py) and can't be set here; don't edit a
+# suite while you're scoring checkpoints on it -- copy it under a new name instead.
+name: hammer_counts
+description: hammer_nails_long at 3, 6 and 10 nails, and the 2-6 range episodes cycle through
+defaults:
+  episodes: 50
+entries:
+  - name: long_3nails
+    task: hammer_nails_long
+    task_kwargs: {num_nails: 3}
+  - name: long_6nails
+    task: hammer_nails_long
+    task_kwargs: {num_nails: 6}
+  - name: long_10nails          # extrapolation beyond a 2-6 training range
+    task: hammer_nails_long
+    task_kwargs: {num_nails: 10}
+  - name: long_2to6             # episodes cycle 2, 3, 4, 5, 6 nails
+    task: hammer_nails_long
+    task_kwargs: {num_nails: [2, 6]}

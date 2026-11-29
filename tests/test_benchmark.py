@@ -78,3 +78,35 @@ def test_evaluation_episodes_are_fixed():
     ob, _ = b.reset(seed=7, env_ids=[0], options=episode_options("peg_insertion", 2))
     np.testing.assert_allclose(oa["obj_pos"][1], ob["obj_pos"][0])
     np.testing.assert_allclose(oa["joint_pos"][1], ob["joint_pos"][0])
+
+
+def test_videos_record_the_first_episodes(tmp_path):
+    import pytest
+
+    pytest.importorskip("imageio")
+    r = evaluate("reach", scripted_factory(), episodes=3, num_envs=2, obs_mode="privileged", cameras=(),
+                 image_size=(64, 64), action_mode="ee_pose", max_episode_steps=6,
+                 video_dir=tmp_path, video_episodes=2)
+    files = sorted(p.name for p in tmp_path.iterdir())
+    assert files[0].startswith("episode_000_seed100000_") and files[1].startswith("episode_001_seed100001_")
+    assert len(files) == 2 and all(f.endswith(("_success.mp4", "_fail.mp4")) for f in files)
+    assert sorted(r.videos) == sorted(str(tmp_path / f) for f in files)
+    assert r.episodes == 3
+    # Per-episode records, in episode order; only the first two have videos.
+    assert [e["episode"] for e in r.episode_results] == [0, 1, 2]
+    assert [e["seed"] for e in r.episode_results] == [100000, 100001, 100002]
+    assert [e["video"] is not None for e in r.episode_results] == [True, True, False]
+    assert np.mean([e["success"] for e in r.episode_results]) == r.success_rate
+
+
+def test_episode_identity_does_not_depend_on_num_envs():
+    """Episode k always gets seed EVAL_SEED + k and the same options, however many envs run in
+    parallel and in whatever order slots finish. (Outcomes can still differ for a policy with shared
+    randomness, which hands out its draws in slot order -- hence franka_sim.suite fixes num_envs.)"""
+    def run(num_envs):
+        r = evaluate("hammer_nails", scripted_factory(), episodes=4, num_envs=num_envs, obs_mode="privileged",
+                     cameras=(), image_size=(64, 64), action_mode="ee_pose", max_episode_steps=12,
+                     task_kwargs={"num_nails": (2, 3)})
+        return [{k: e[k] for k in ("episode", "seed", "options", "num_nails")} for e in r.episode_results]
+
+    assert run(1) == run(3)

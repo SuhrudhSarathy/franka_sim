@@ -29,6 +29,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -53,7 +54,7 @@ SUITE: dict[str, tuple[str, int]] = {
 
 # Observations a deployable policy may use ("vision" mode). Everything else the env returns is
 # privileged simulator state (object poses, target positions...) for oracle baselines only.
-ROBOT_KEYS = ("joint_pos", "joint_vel", "gripper_width", "ee_pos", "ee_quat")
+ROBOT_KEYS = ("joint_pos", "joint_vel", "gripper_width", "gripper_command", "ee_pos", "ee_quat")
 
 
 def episode_options(task: str, k: int, count_range: tuple[int, int] | None = None) -> dict:
@@ -86,6 +87,9 @@ class EvalResult:
     per_target_success: dict[int, float] = field(default_factory=dict)  # single tasks
     per_count_success: dict[int, float] = field(default_factory=dict)  # tasks with a varying target count
     seconds: float = 0.0
+    videos: list[str] = field(default_factory=list)  # with ``video_dir``: the recorded episodes
+    # One record per episode, in episode order: index, seed, reset options, outcome, video.
+    episode_results: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -116,11 +120,22 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
              seed: int = EVAL_SEED, obs_mode: str = "vision", cameras=("front", "wrist"),
              image_size: tuple[int, int] = (256, 256), mask_camera: str | None = None,
              action_mode: str = "delta_ee_pose", backend: str = "cpu", max_episode_steps: int | None = None,
-             task_kwargs: dict | None = None, progress: Callable[[str], None] | None = None) -> EvalResult:
+             task_kwargs: dict | None = None, progress: Callable[[str], None] | None = None,
+             video_dir: str | Path | None = None, video_episodes: int = 0,
+             video_camera: str | None = None) -> EvalResult:
     """Roll out a policy on ``episodes`` fixed evaluation episodes of ``task`` and score it.
 
     ``task_kwargs`` override the task's defaults, e.g. ``{"num_nails": (1, 10)}`` to test count
-    extrapolation on hammer_nails."""
+    extrapolation on hammer_nails.
+
+    With ``video_dir`` and ``video_episodes > 0``, episodes ``0 .. video_episodes - 1`` are recorded
+    from ``video_camera`` (default: the first of ``cameras``, else ``front``) to
+    ``video_dir/episode_<k>_seed<seed>_<success|fail>.mp4`` (needs the ``video`` extra).
+
+    ``EvalResult.episode_results`` holds one record per episode: ``episode`` (k), ``seed``,
+    ``options`` (the reset options), ``success``, ``wrong_target``, ``progress`` (fraction),
+    ``sub_goals_done`` / ``sub_goals``, ``steps``, ``target`` / ``num_nails`` (when the task has
+    them) and ``video`` (path or None)."""
     t0 = time.time()
     kind = SUITE.get(task, ("single", 0))[0]
     num_envs = min(num_envs, episodes)
@@ -134,6 +149,26 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
     def augment(raw: dict) -> dict:
         return policy_observation(env, raw, obs_mode, mask_camera)
 
+    # Videos: frames per slot while that slot runs a recorded episode.
+    record = video_dir is not None and video_episodes > 0
+    if record:
+        try:
+            import imageio.v2 as imageio
+        except ImportError as e:
+            raise ImportError("recording videos needs the video extra: uv sync --extra video") from e
+        video_cam = video_camera or (cameras[0] if cameras else "front")
+        video_root = Path(video_dir)
+        video_root.mkdir(parents=True, exist_ok=True)
+        fps = int(round(1 / env.control_dt))
+    frames: dict[int, list[np.ndarray]] = {}
+    videos: list[str] = []
+    episode_options_by_k: dict[int, dict] = {}
+    records: dict[int, dict] = {}
+
+    def frame(raw: dict, i: int) -> np.ndarray:
+        key = f"rgb_{video_cam}"
+        return raw[key][i] if key in raw else env.render(video_cam, env_id=i)
+
     slot_episode = np.full(num_envs, -1)
     next_episode = 0
     obs = None
@@ -143,7 +178,10 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
         k = next_episode
         next_episode += 1
         slot_episode[i] = k
-        raw, _ = env.reset(seed=seed + k, env_ids=[i], options=episode_options(task, k, count_range))
+        episode_options_by_k[k] = episode_options(task, k, count_range)
+        raw, _ = env.reset(seed=seed + k, env_ids=[i], options=episode_options_by_k[k])
+        if record and k < video_episodes:
+            frames[i] = [frame(raw, i)]
         return raw
 
     raw = None
@@ -163,6 +201,8 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
     while finished < episodes:
         raw, _, terminated, truncated, info = env.step(policy.act(obs))
         ep_wrong |= info["wrong_target"]
+        for i in frames:  # before a finished slot is reset below
+            frames[i].append(frame(raw, i))
         done_ids = []
         for i in np.flatnonzero(slot_episode >= 0):
             if not (terminated[i] or truncated[i] or ep_wrong[i]):
@@ -179,6 +219,22 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
                 counts[k] = int(info["cond_num_nails"][i])
             finished += 1
             ep_wrong[i] = False
+            video = None
+            if i in frames:
+                path = video_root / f"episode_{k:03d}_seed{seed + k}_{'success' if success[k] else 'fail'}.mp4"
+                imageio.mimsave(path, frames.pop(i), fps=fps, macro_block_size=8)
+                video = str(path)
+                videos.append(video)
+            records[k] = {
+                "episode": int(k), "seed": int(seed + k),
+                "options": {key: (val.tolist() if hasattr(val, "tolist") else val)
+                            for key, val in episode_options_by_k[k].items()},
+                "success": bool(success[k]), "wrong_target": bool(wrong[k]), "progress": float(prog[k]),
+                "sub_goals_done": int(info["progress"][i]), "sub_goals": int(ep_steps), "steps": int(steps[k]),
+                "target": int(targets[k]) if targets[k] >= 0 else None,
+                "num_nails": int(counts[k]) if counts[k] >= 0 else None,
+                "video": video,
+            }
             if next_episode < episodes:
                 raw = start(i)
                 done_ids.append(i)
@@ -198,7 +254,8 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
     return EvalResult(task=task, kind=kind, episodes=episodes, success_rate=float(success.mean()),
                       wrong_target_rate=float(wrong.mean()), mean_progress=float(prog.mean()),
                       mean_success_steps=float(steps[success].mean()) if success.any() else None,
-                      per_target_success=per_target, per_count_success=per_count, seconds=round(time.time() - t0, 1))
+                      per_target_success=per_target, per_count_success=per_count, seconds=round(time.time() - t0, 1),
+                      videos=sorted(videos), episode_results=[records[k] for k in range(episodes)])
 
 
 def scripted_factory(noise: float = 0.0, seed: int = 0) -> Callable:

@@ -54,7 +54,10 @@ uv run --extra video python scripts/make_videos.py --envs hammer_nails_long --ep
 | `backends/` | `cpu.py` (one `MjData` per env, thread pool) and `warp.py` (one batched Warp `Data`, CUDA graph capture). Same `Backend` interface: `read`/`write`/`reset`/`step`/`forward`/`mjdata` |
 | `ik.py` | damped-least-squares IK (used only to sample start poses on reset) and quaternion helpers |
 | `tasks/` | one module per family; `objects.py` builds all assets from primitives; `insertion.py` is the shared base for pegs, gears, kitting and PCB; `__init__.py` is the registry (`TASKS`, `HORIZONS`, `make_task`) |
-| `policies/` | scripted experts: waypoint state machines emitting `ee_pose` actions. `make_policy(env)` picks the expert by task class |
+| `policies/` | scripted experts: waypoint state machines emitting `ee_pose` actions. `make_policy(env)` picks the expert by task class. `savannah.py`: savannah checkpoints as policies (optional, imports savannah lazily; `eval_defaults` reads the checkpoint's eval settings) |
+| `factories.py` | `load_factory(spec)`: `scripted`, aliases (`savannah`), `module:factory`, `remote:ws://...` (only that one needs the server extra) |
+| `suite.py` | evaluation suites: YAML entries (task, task overrides, episodes) with seeds fixed by entry name, a fingerprint lock per results dir, per-entry + pooled stats, every episode on video (`python -m franka_sim.suite show/run`); examples in `suites/` |
+| `evaluate.py` | the benchmark CLI (`python -m franka_sim.evaluate`; `scripts/evaluate.py` wraps it): flags > factory `eval_defaults` > built-ins, `--videos` |
 | `masks.py` | exact, amodal binary target masks via segmentation rendering (~1 ms per 256² frame) |
 | `recording.py` | `DemoWriter`/`collect_demos`: batched collection into robomimic-style HDF5, with full simulator states |
 | `dataset.py` | `BCDataset`: observation history plus action chunks from HDF5, for PyTorch |
