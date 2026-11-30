@@ -117,6 +117,14 @@ Scripts (`scripts/`):
 - `task.mask_bodies(cond)` returns the body names of the single target, or `None` for multi-step
   tasks. Masks exist only for single variants.
 
+**Failure stages**
+- A task may define `stage_names` (ordered milestones) and put `info["milestones"]` ((num_envs, len(stage_names)) bool,
+  instantaneous) in `Evaluation.info`. `benchmark.evaluate` ORs them over each episode and stores `milestones` and
+  `failure_stage` (None on success, "wrong target", else the first milestone never reached) in `episode_results`;
+  the report shows them as "Where episodes fail". Done for hammer, buttons and every insertion task (pegs, gears,
+  kitting, PCB); reach has none. The thresholds (`LIFT_HEIGHT`, `NEAR_FIXTURE`, `REACH_DIST`, `REACH_XY`) are unvalidated
+  guesses; new tasks should add stages too. Runs recorded before this have no stages and show "not recorded".
+
 **Registry and horizons**
 - `make_task(name)` sets `task.name = name`. Recordings store that name, and the exporter rebuilds
   the task from it plus the stored `task_kwargs`.

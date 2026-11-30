@@ -135,7 +135,9 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
     ``EvalResult.episode_results`` holds one record per episode: ``episode`` (k), ``seed``,
     ``options`` (the reset options), ``success``, ``wrong_target``, ``progress`` (fraction),
     ``sub_goals_done`` / ``sub_goals``, ``steps``, ``target`` / ``num_nails`` (when the task has
-    them) and ``video`` (path or None)."""
+    them), ``video`` (path or None) and, for tasks with ``stage_names``, ``milestones`` (name -> reached
+    at any time) and ``failure_stage`` (None on success, "wrong target", else the first milestone never
+    reached)."""
     t0 = time.time()
     kind = SUITE.get(task, ("single", 0))[0]
     num_envs = min(num_envs, episodes)
@@ -197,10 +199,14 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
     targets = np.full(episodes, -1)
     counts = np.full(episodes, -1)
     ep_wrong = np.zeros(num_envs, dtype=bool)
+    stage_names = tuple(getattr(env.task, "stage_names", ()))
+    reached = np.zeros((num_envs, len(stage_names)), dtype=bool)  # milestones hit so far, per slot
     finished = 0
     while finished < episodes:
         raw, _, terminated, truncated, info = env.step(policy.act(obs))
         ep_wrong |= info["wrong_target"]
+        if stage_names:
+            reached |= info["milestones"]
         for i in frames:  # before a finished slot is reset below
             frames[i].append(frame(raw, i))
         done_ids = []
@@ -235,6 +241,12 @@ def evaluate(task: str, policy_factory: Callable, *, episodes: int = 50, num_env
                 "num_nails": int(counts[k]) if counts[k] >= 0 else None,
                 "video": video,
             }
+            if stage_names:
+                records[k]["milestones"] = {n: bool(r) for n, r in zip(stage_names, reached[i])}
+                records[k]["failure_stage"] = (
+                    None if success[k] else "wrong target" if wrong[k]
+                    else next((n for n, r in zip(stage_names, reached[i]) if not r), stage_names[-1]))
+                reached[i] = False
             if next_episode < episodes:
                 raw = start(i)
                 done_ids.append(i)

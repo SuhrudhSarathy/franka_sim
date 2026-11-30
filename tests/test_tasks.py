@@ -256,3 +256,35 @@ def test_wrong_target_reported():
     env.sim.write("qpos", qpos)
     ev = env.task.evaluate(env.sim)
     assert ev.info["wrong_target"][0] and not ev.success[0]
+
+
+@pytest.mark.parametrize("task", sorted(t for t in TASKS if t != "reach"))
+def test_milestones_match_stage_names(task):
+    """Every task but reach reports one bool milestone per stage name; none is reached at rest."""
+    env = franka_sim.make(task, num_envs=3, seed=0)
+    env.reset()
+    _, _, _, _, info = env.step(np.zeros((3, env.action_dim)))
+    names = env.task.stage_names
+    assert len(names) >= 2 and info["milestones"].shape == (3, len(names))
+    assert info["milestones"].dtype == bool
+    assert not info["milestones"][:, -1].any()
+    env.close()
+
+
+def test_failure_stage_of_an_idle_policy():
+    from franka_sim.benchmark import evaluate
+
+    class Idle:
+        def __init__(self, env):
+            self.env = env
+
+        def reset(self, env_ids, obs):
+            pass
+
+        def act(self, obs):
+            return np.zeros((self.env.num_envs, self.env.action_dim))
+
+    r = evaluate("hammer_nails_long", Idle, episodes=2, num_envs=2, obs_mode="privileged", cameras=(),
+                 max_episode_steps=20)
+    assert [e["failure_stage"] for e in r.episode_results] == ["hammer pickup"] * 2
+    assert not any(e["milestones"]["hammer pickup"] for e in r.episode_results)

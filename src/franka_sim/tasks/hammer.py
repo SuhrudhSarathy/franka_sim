@@ -217,6 +217,29 @@ class HammerNailsTask(Task):
             "target_nail_pos": nails[idx, target],
         }
 
+    # Milestones of an episode, in order; the benchmark ORs them over the episode and reports the
+    # first one never reached as the failure stage (``info["milestones"]``: (num_envs, len) bool).
+    @property
+    def stage_names(self) -> tuple[str, ...]:
+        if self.long:
+            return ("hammer pickup", "reach nail", "first nail", "remaining nails")
+        return ("hammer pickup", "reach target nail", "strike target nail")
+
+    LIFT_HEIGHT = 0.03  # hammer counts as picked up once its handle is this far above its resting height
+    REACH_XY = 0.03  # ... and as over a nail when the face is this close (xy) to the nail top
+
+    def _milestones(self, sim: Backend, depth: np.ndarray, driven: np.ndarray) -> np.ndarray:
+        idx = np.arange(sim.num_envs)
+        xpos, site = sim.read("xpos"), sim.read("site_xpos")
+        lifted = xpos[:, self.hammer_body, 2] > obj.HAMMER_HANDLE_Z + self.LIFT_HEIGHT
+        dist = np.linalg.norm(site[:, self.nail_sites, :2] - site[:, self.face_site, None, :2], axis=-1)
+        near = dist < self.REACH_XY
+        if self.long:
+            over = (near & self.active).any(axis=1) & lifted
+            return np.stack([lifted, lifted & over, driven.any(axis=1), driven.sum(axis=1) == self.count], axis=1)
+        over = near[idx, self.target] & lifted
+        return np.stack([lifted, over, driven], axis=1)
+
     def evaluate(self, sim: Backend) -> Evaluation:
         depth = np.clip(self.nail_depth(sim), 0.0, 1.0)
         idx = np.arange(sim.num_envs)
@@ -224,7 +247,7 @@ class HammerNailsTask(Task):
         if self.long:
             driven = (depth >= self.success_depth) & self.active
             info.update(progress=driven.sum(axis=1), wrong_target=np.zeros(sim.num_envs, dtype=bool),
-                        num_steps=self.count.copy())
+                        num_steps=self.count.copy(), milestones=self._milestones(sim, depth, driven))
             return Evaluation(depth.sum(axis=1) / self.count, driven.sum(axis=1) == self.count, info)
         target_depth = depth[idx, self.target]
         others = depth.copy()
@@ -233,7 +256,8 @@ class HammerNailsTask(Task):
         success = (target_depth >= self.success_depth) & ~wrong
         reward = target_depth - others.sum(axis=1)
         info.update(wrong_target=wrong, progress=(target_depth >= self.success_depth).astype(np.int64),
-                    num_steps=np.ones(sim.num_envs, dtype=np.int64))
+                    num_steps=np.ones(sim.num_envs, dtype=np.int64),
+                    milestones=self._milestones(sim, depth, target_depth >= self.success_depth))
         return Evaluation(reward, success, info)
 
     def conditioning(self):

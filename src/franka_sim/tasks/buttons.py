@@ -5,6 +5,7 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
+from franka_sim import robot
 from franka_sim.backends.base import Backend
 from franka_sim.tasks import objects as obj
 from franka_sim.tasks.base import Evaluation, Task, yaw_quat
@@ -47,6 +48,7 @@ class ButtonPressTask(Task):
         self.panel_mocap = model.body("panel").mocapid[0]
         self.button_qadr = np.array([self.joint_qadr(f"button{i}_joint") for i in range(self.num_buttons)])
         self.button_sites = np.array([model.site(f"button{i}_top").id for i in range(self.num_buttons)])
+        self.ee_site = model.site(robot.EE_SITE).id
         self.sequence = np.zeros((num_envs, self.sequence_length), dtype=np.int64)
         self.progress = np.zeros(num_envs, dtype=np.int64)
         self.failed = np.zeros(num_envs, dtype=bool)
@@ -113,9 +115,26 @@ class ButtonPressTask(Task):
                 else:
                     self.failed[e] = True
         success = (self.progress >= self.sequence_length) & ~self.failed
+        site = sim.read("site_xpos")
+        dist = np.linalg.norm(site[:, self.button_sites] - site[:, self.ee_site, None], axis=-1)
+        near = (dist < self.REACH_DIST)[np.arange(self.num_envs)[:, None], self.sequence].any(axis=1)
+        milestones = [near, self.progress >= 1]
+        if self.sequence_length > 1:
+            milestones.append(self.progress >= self.sequence_length)
         reward = self.progress / self.sequence_length - self.failed.astype(np.float64)
         return Evaluation(reward, success, {"button_depth": np.clip(self.depth(sim), 0, 1),
-                                            "progress": self.progress.copy(), "wrong_target": self.failed.copy()})
+                                            "progress": self.progress.copy(), "wrong_target": self.failed.copy(),
+                                            "milestones": np.stack(milestones, axis=1)})
+
+    # Milestones, in order (see ``InsertionTask``): the gripper within ``REACH_DIST`` of a requested
+    # button, the first press, all presses. A wrong press is reported as "wrong target" instead.
+    REACH_DIST = 0.04
+
+    @property
+    def stage_names(self) -> tuple[str, ...]:
+        if self.sequence_length == 1:
+            return ("reach button", "press button")
+        return ("reach button", "first press", "remaining presses")
 
     def conditioning(self):
         if not self.ordered:

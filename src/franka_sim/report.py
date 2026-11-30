@@ -67,7 +67,8 @@ def collect(root: str | Path, out_dir: str | Path | None = None) -> dict:
                 stats = json.loads(stats_path.read_text())
                 episodes[entry["name"]] = [
                     {k: ep.get(k) for k in ("episode", "seed", "success", "wrong_target", "progress",
-                                            "sub_goals_done", "sub_goals", "steps", "num_nails", "target")}
+                                            "sub_goals_done", "sub_goals", "steps", "num_nails", "target",
+                                            "failure_stage", "milestones")}
                     | {"video": _video_path(run_dir, entry["name"], ep.get("video"), out_dir)}
                     for ep in stats["episode_results"]
                 ]
@@ -657,9 +658,47 @@ function episodeRows(s, runs, entry = state.entry, filter = state.filter) {
 function epCell(ep, r) {
   if (!ep) return el("td", { class: "muted", text: "–" });
   return el("td", {}, el("div", { class: "epc", style: `--c:${runVar(r.idx)}` }, outcome(ep),
-    el("span", { class: "mini", title: `progress ${pct(epProgress(ep))}` }, el("i", { style: `width:${epProgress(ep) * 100}%` })),
+    el("span", { class: "mini", title: `progress ${pct(epProgress(ep))}${ep.failure_stage ? " · failed at: " + ep.failure_stage : ""}` }, el("i", { style: `width:${epProgress(ep) * 100}%` })),
     el("span", { class: "muted small", text: ep.sub_goals != null ? `${ep.sub_goals_done}/${ep.sub_goals}` : pct(ep.progress) }),
     el("span", { class: "muted small", style: "text-align:right", text: ep.steps })));
+}
+
+// ---- failure stages ------------------------------------------------------------------------
+// Runs recorded with stage tracking carry `failure_stage` (null on success) and `milestones` on
+// each episode; older runs have neither and are listed as "not recorded".
+function stageCard(s, runs) {
+  const names = [];
+  for (const r of runs) for (const eps of Object.values(r.episodes)) for (const ep of eps)
+    if (ep && ep.milestones) for (const n of Object.keys(ep.milestones)) if (!names.includes(n)) names.push(n);
+  if (!names.length) return null;
+  const cols = [...names, "wrong target"];
+  const card = el("div", { class: "card", style: "margin-top:16px" });
+  card.append(el("div", { class: "card-head" }, el("div", {},
+    el("h2", { text: "Where episodes fail" }),
+    el("div", { class: "sub", text: `Share of ${state.entry === "__all__" ? "all" : state.entry} episodes by the first milestone never reached (stages in task order). Follows the entry picker below.` }))));
+  const t = el("table");
+  t.append(el("thead", {}, el("tr", {}, el("th", { text: "Run" }), ...cols.map(c => el("th", { class: "num", text: c })), el("th", { class: "num", text: "success" }))));
+  const body = el("tbody");
+  for (const r of runs) {
+    const eps = Object.entries(r.episodes).filter(([e]) => state.entry === "__all__" || e === state.entry).flatMap(([, v]) => v).filter(Boolean);
+    const tr = el("tr", {}, el("td", {}, el("span", { class: "dot", style: `--c:${runVar(r.idx)}` }), " ", el("span", { text: r.short, title: r.label })));
+    if (!eps.length || !eps.some(ep => ep.milestones)) {
+      tr.append(el("td", { class: "muted", colspan: cols.length + 1, text: "stages not recorded for this run (re-run to get them)" }));
+    } else {
+      const n = eps.length;
+      for (const c of cols) {
+        const k = eps.filter(ep => ep.failure_stage === c).length, v = k / n;
+        const fill = k ? rampColor(Math.min(1, v * 1.5)) : "transparent";
+        tr.append(el("td", { class: "num", style: `background:${fill};color:${k ? inkOn(fill) : "var(--muted)"}`, title: `${k} of ${n} episodes`, text: k ? `${pct(v)} (${k})` : "–" }));
+      }
+      const ok = eps.filter(ep => ep.success).length;
+      tr.append(el("td", { class: "num", text: `${pct(ok / n)} (${ok})` }));
+    }
+    body.append(tr);
+  }
+  t.append(body);
+  card.append(el("div", { style: "overflow:auto" }, t));
+  return card;
 }
 
 function episodesCard(s, runs) {
@@ -770,6 +809,8 @@ function render() {
     el("div", { class: "ramp" }, "0%", el("i", { style: `background:linear-gradient(90deg, ${[0, 0.25, 0.5, 0.75, 1].map(rampColor).join(",")})` }), "100%"));
   grid.append(heatCard);
   content.append(grid);
+  const sc = stageCard(s, runs);
+  if (sc) content.append(sc);
   content.append(el("div", { class: "section-title" }), episodesCard(s, runs));
   content.append(el("div", { style: "height:16px" }), runsDetails(runs));
   if (lineHost) {

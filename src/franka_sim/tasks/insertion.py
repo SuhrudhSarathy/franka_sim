@@ -182,7 +182,29 @@ class InsertionTask(Task):
         success = req.all(axis=1) & ~wrong
         reward = req.mean(axis=1) - dist.sum(axis=1) - wrong
         return Evaluation(reward, success, {"obj_inserted": inserted, "progress": req.sum(axis=1),
-                                            "wrong_target": wrong})
+                                            "wrong_target": wrong,
+                                            "milestones": self._milestones(pos, goals, inserted, requested)})
+
+    # Milestones, in order; the benchmark ORs them over an episode and reports the first one never
+    # reached as the failure stage (``info["milestones"]``: (num_envs, len(stage_names)) bool).
+    LIFT_HEIGHT = 0.03  # a requested object counts as picked up this far above its resting height
+    NEAR_FIXTURE = 0.05  # ... and as transported when, lifted, it is this close (xy) to its goal
+
+    @property
+    def stage_names(self) -> tuple[str, ...]:
+        if self.num_targets == 1:
+            return ("pickup", "transport", "insert")
+        return ("pickup", "transport", "first insert", "all inserts")
+
+    def _milestones(self, pos, goals, inserted, requested) -> np.ndarray:
+        rest = np.array([self.obj_rest_z(i) for i in range(self.num_objects)])
+        lifted = (pos[..., 2] > rest + self.LIFT_HEIGHT) & requested
+        near = np.linalg.norm(pos[..., :2] - goals[..., :2], axis=-1) < self.NEAR_FIXTURE
+        picked, moved = lifted.any(axis=1), (lifted & near).any(axis=1)
+        done = (inserted & requested).sum(axis=1)
+        if self.num_targets == 1:
+            return np.stack([picked, moved, done >= 1], axis=1)
+        return np.stack([picked, moved, done >= 1, done >= self.num_targets], axis=1)
 
     def conditioning(self):
         if self.mode == "single":
