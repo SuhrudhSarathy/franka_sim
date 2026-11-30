@@ -32,10 +32,14 @@ from franka_sim.dagger.collect import (
     make_expert,
     record_step,
 )
+from franka_sim.scene import CAMERAS
 from franka_sim.recording import STATE_FIELDS, EpisodeBuffer
 from franka_sim.teleop.base import TELEOP_FRAMES, TeleopDevice, twist_to_world
 
 LEARNER, HUMAN = "LEARNER", "HUMAN"
+SLOWMO = 0.25  # pace multiplier while slow motion is on
+SPEEDS = (0.5, 1.0, 2.0)
+REWIND_SECONDS = 1.0
 
 
 class TeleopSession:
@@ -103,8 +107,13 @@ class TeleopSession:
 
             self._viewer = mujoco.viewer.launch_passive(env.model, env.sim.datas[0])
         self.saved = self.discarded = self.episodes_started = 0
+        self.paused = False
+        self.slowmo = False  # toggled by the ``slowmo`` event
+        self._saved_ok: list[bool] = []  # success flag of every episode in the file, for ``undo``
+        self._cams = self.console_cameras
         self.successes = 0
         self.learner_ms = 0.0
+        self._held_slowmo = False
 
     # ------------------------------------------------------------------------------------------
     def _options(self, k: int) -> dict:
@@ -152,6 +161,7 @@ class TeleopSession:
         saved = save and len(ep) > 0 and (ok or self.keep_failures or self.confirm_end)
         if saved and self.writer is not None:
             self.writer.write(ep, ok)
+            self._saved_ok.append(ok)
         if saved:
             self.saved += 1
             self.successes += int(ok)
@@ -175,7 +185,7 @@ class TeleopSession:
     def _show(self, paused: bool) -> None:
         env = self.env
         h, w = self.console_size
-        frames = [env.render(cam, height=h, width=w) for cam in self.console_cameras]
+        frames = [env.render(cam, height=h, width=w) for cam in self._cams]
         ep, n = self.ep, env.task.num_steps
         info = self._last_info
         mode = "PAUSED" if paused else "SAVE? Y / N" if self.awaiting else self.control
@@ -185,9 +195,10 @@ class TeleopSession:
         detail = (f"saved {self.saved} ({self.successes} ok)  discarded {self.discarded}  "
                   f"interventions {self.interventions}  speed x{self.speed_scale:.2f}  frame {self.frame}  "
                   f"gripper {'closed' if self.grip > 0.5 else 'open'}"
+                  + ("  SLOW-MO" if self.slowmo or self._held_slowmo else "")
                   + (f"  learner {self.learner_ms:.0f} ms" if self.learner is not None else ""))
         self.device.show(frames, {"mode": mode, "status": status, "instruction": ep.instruction,
-                                  "detail": detail, "cameras": list(self.console_cameras),
+                                  "detail": detail, "cameras": list(self._cams),
                                   "frame": self.frame})
 
     def _sync_viewer(self) -> bool:
@@ -210,7 +221,8 @@ class TeleopSession:
     def _run(self, num_episodes: int) -> dict:
         env = self.env
         dt_wall = env.control_dt / self.realtime_factor if self.realtime_factor > 0 else 0.0
-        paused = False
+        self.paused = False
+        self._held_slowmo = False
         self._last_info = {}
         self._start_episode()
         try:
@@ -222,7 +234,7 @@ class TeleopSession:
                     if ev == "quit":
                         return self.summary()
                     if ev == "pause":
-                        paused = not paused
+                        self.paused = not self.paused
                     elif ev == "toggle":
                         self._set_control(LEARNER if self.control == HUMAN else HUMAN)
                     elif ev == "grip":
@@ -234,6 +246,21 @@ class TeleopSession:
                         self.speed_scale = min(self.speed_scale * 1.25, 4.0)
                     elif ev == "slower":
                         self.speed_scale = max(self.speed_scale / 1.25, 0.1)
+                    elif ev == "speed":
+                        nxt = [v for v in SPEEDS if v > self.speed_scale + 1e-9]
+                        self.speed_scale = nxt[0] if nxt else SPEEDS[0]
+                    elif ev == "slowmo":
+                        self.slowmo = not self.slowmo
+                    elif ev == "view":
+                        self._cams = tuple(CAMERAS[(CAMERAS.index(c) + 1) % len(CAMERAS)] if c in CAMERAS else CAMERAS[0]
+                                           for c in self._cams)
+                    elif ev == "rewind":
+                        self._rewind(max(1, round(REWIND_SECONDS / env.control_dt)))
+                    elif ev == "retry":
+                        self.episodes_started -= 1  # same seed and options: the same layout again
+                        self._start_episode()
+                    elif ev == "undo":
+                        self._undo()
                     elif ev in ("save", "discard"):
                         end, save = True, ev == "save"
                 if not self._sync_viewer():
@@ -244,12 +271,16 @@ class TeleopSession:
                         break
                     self._start_episode()
                     continue
-                if paused or self.awaiting:
-                    self._show(paused=paused)
+                if self.paused or self.awaiting:
+                    self._show(paused=self.paused)
                     time.sleep(0.03)
                     continue
+                if inp.takeover is not None:  # a held button: the human drives exactly while it is down
+                    self._set_control(HUMAN if inp.takeover else LEARNER)
                 if self.control == LEARNER and inp.moving and self.auto_takeover:
                     self._set_control(HUMAN)
+                if inp.grip is not None and self.control == HUMAN:
+                    self.grip = float(inp.grip)
                 self._step(inp)
                 self._show(paused=False)
                 ep = self.ep
@@ -262,12 +293,60 @@ class TeleopSession:
                     if self.saved >= num_episodes:
                         break
                     self._start_episode()
-                if dt_wall:
-                    time.sleep(max(0.0, dt_wall - (time.perf_counter() - t0)))
+                self._held_slowmo = inp.slowmo
+                if self.slowmo or inp.slowmo:
+                    base = self.realtime_factor if self.realtime_factor > 0 else 1.0
+                    wait = env.control_dt / (base * SLOWMO)
+                else:
+                    wait = dt_wall
+                if wait:
+                    time.sleep(max(0.0, wait - (time.perf_counter() - t0)))
         finally:
             if self._viewer is not None:
                 self._viewer.close()
         return self.summary()
+
+    def _rewind(self, steps: int) -> None:
+        """Cut the recording ``steps`` back and put the sim in the state it had there.
+
+        The sim is rebuilt by resetting with the episode's seed and options and replaying the kept
+        actions (they are stored in the env's action mode, which reproduces each joint command), so
+        controller, task and servo state all come back exactly. Costs one sim step per kept step.
+        The session pauses afterwards so the operator can reposition."""
+        env, ep = self.env, self.ep
+        if len(ep) == 0:
+            return
+        n = max(0, len(ep) - steps)
+        opts = self._options(self.episodes_started - 1)
+        raw, _ = env.reset(seed=self.seed + self.episodes_started - 1, options=opts or None)
+        info = {}
+        for a in ep.actions[:n]:
+            raw, _, _, _, info = env.step(np.asarray(a, dtype=float)[None])
+        for lst in (*ep.obs.values(), ep.actions, *ep.commands.values(), *ep.states.values(), ep.rewards,
+                    ep.success, *ep.extras.values()):
+            del lst[n:]
+        first = next((i for i, s in enumerate(ep.success) if s), None)
+        ep.steps_since_success = -1 if first is None else n - 1 - first
+        iv = np.asarray(ep.extras.get("intervention", []), dtype=bool)
+        self.interventions = int(np.sum(iv[1:] & ~iv[:-1]) + (iv[:1].sum() if len(iv) else 0))
+        self.ep_wrong = False
+        self.awaiting = False
+        self.grip = float(env.last_command["gripper"][0])
+        self._last_info = {k: np.asarray(v)[0] for k, v in info.items()} if info else {}
+        self.raw = raw
+        if self.expert is not None:
+            self.expert.reset([0], raw)
+        if self.learner is not None:
+            self.learner.reset(np.array([0]), self._policy_obs())
+        self.paused = True
+
+    def _undo(self) -> None:
+        """Delete the last saved episode from the file."""
+        if self.writer is None or not self._saved_ok or not self.writer.pop():
+            return
+        ok = self._saved_ok.pop()
+        self.saved -= 1
+        self.successes -= int(ok)
 
     def _step(self, inp) -> None:
         env, ep = self.env, self.ep

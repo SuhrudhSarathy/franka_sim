@@ -359,7 +359,11 @@ Done:
 - **Proxy robot:** `scripts/serve.py` with the native MuJoCo viewer and a WebSocket model API. The
   user chose the native viewer over a web UI.
 - **Teleop and DAgger (2026-11-14):**
-  - Keyboard teleop console (the user has no SpaceMouse or gamepad).
+  - Keyboard teleop console. `GamepadTeleop` (`--device gamepad`, PS5/SDL; L1 hold = intervene via
+    `TeleopInput.takeover`/`grip` edge fields, R2 grip, R1 fine, right-stick-x yaw, Cross/Circle save/discard) is tested with a fake pad only, never
+    on real hardware. Session events (also keyboard Z/T/U/V/C): `rewind` (1 s; rebuilds the sim by reset + replaying kept actions, then pauses),
+    `retry` (same seed), `undo` (`DemoWriter.pop`), `view` (cycle console cameras), slow-mo (L2 hold / `slowmo`), D-pad roll/pitch,
+    right-stick yaw. Not built from `sim_dagger_teleop_2544.md`: the drop-line/contact overlay, large operator render, latched gripper.
   - HG-DAgger sessions and plain teleop demos; automatic DAgger with scripted labels.
   - Remote policies, and LeRobot export of DAgger fields.
   - Not yet tried with a trained learner; the toy biased learner stands in for one.
@@ -395,7 +399,7 @@ Ideas not started:
   `observation.images.<cam>`, `task`), as `lerobot_export.py` writes them. `interrupt` must clear
   the action queue. This is the missing piece for HG-DAgger with a trained ACT, diffusion or pi0
   model.
-- **More teleop devices** (SpaceMouse via `pyspacemouse`, gamepad). Subclass `TeleopDevice`;
+- **SpaceMouse teleop** (`pyspacemouse`). Subclass `TeleopDevice`;
   `TeleopSession` only needs `poll()` (and optionally `show`).
 - **Batched GPU rendering for evaluation.** The `mujoco_warp.render` / `create_render_context`
   ray tracer could render image observations for hundreds of worlds at once. It is untested on

@@ -211,3 +211,121 @@ def test_confirm_end_waits_for_the_operator(tmp_path, answer):
     if answer == "save":  # Y keeps a failed episode, and nothing was recorded while waiting
         assert len(load_episode(tmp_path / "t.hdf5", 0)["actions"]) == 5
     env.close()
+
+
+class _FakePad:
+    """Stands in for pygame's SDL controller: axes -32768..32767, buttons by SDL constant."""
+
+    def __init__(self, pg):
+        self.pg, self.axes, self.down = pg, {}, set()
+
+    def get_axis(self, a):
+        return self.axes.get(a, 0)
+
+    def get_button(self, b):
+        return b in self.down
+
+
+def _gamepad():
+    pg = pytest.importorskip("pygame")
+    from franka_sim.teleop.gamepad import GamepadTeleop
+
+    pad = _FakePad(pg)
+    return pg, pad, GamepadTeleop(pad=pad)
+
+
+def test_gamepad_mapping_and_held_takeover():
+    pg, pad, dev = _gamepad()
+    assert not dev.poll().moving
+    pad.axes[pg.CONTROLLER_AXIS_LEFTY] = -32767  # stick up = forward (+x)
+    pad.axes[pg.CONTROLLER_AXIS_LEFTX] = 32767  # stick right = -y (robot's right)
+    pad.axes[pg.CONTROLLER_AXIS_RIGHTY] = -32767  # up = +z
+    pad.axes[pg.CONTROLLER_AXIS_LEFTX + 0] = 32767
+    np.testing.assert_allclose(dev.poll().twist, [1, -1, 1, 0, 0, 0])
+    pad.axes[pg.CONTROLLER_AXIS_RIGHTX] = 32767  # right stick right = clockwise yaw
+    np.testing.assert_allclose(dev.poll().twist, [1, -1, 1, 0, 0, -1])
+    pad.axes[pg.CONTROLLER_AXIS_RIGHTX] = 0
+    pad.down |= {pg.CONTROLLER_BUTTON_DPAD_UP, pg.CONTROLLER_BUTTON_DPAD_LEFT}  # pitch +, roll -
+    np.testing.assert_allclose(dev.poll().twist, [1, -1, 1, -1, 1, 0])
+    pad.down -= {pg.CONTROLLER_BUTTON_DPAD_UP, pg.CONTROLLER_BUTTON_DPAD_LEFT}
+    pad.axes[pg.CONTROLLER_AXIS_TRIGGERLEFT] = 32767
+    assert dev.poll().slowmo
+    pad.axes[pg.CONTROLLER_AXIS_TRIGGERLEFT] = 0
+    pad.down.add(pg.CONTROLLER_BUTTON_X)
+    assert dev.poll().events == ["rewind"]
+    pad.down.discard(pg.CONTROLLER_BUTTON_X)
+    pad.axes[pg.CONTROLLER_AXIS_LEFTX] = 1000  # inside the dead zone
+    assert dev.poll().twist[1] == 0.0
+    # L1: takeover reported on the edges only
+    pad.down.add(pg.CONTROLLER_BUTTON_LEFTSHOULDER)
+    pad.down.add(pg.CONTROLLER_BUTTON_RIGHTSHOULDER)
+    inp = dev.poll()
+    assert inp.takeover is True and inp.fine and inp.grip is None  # R2 untouched: keep the learner's grip
+    assert dev.poll().takeover is None
+    pad.axes[pg.CONTROLLER_AXIS_TRIGGERRIGHT] = 32767
+    assert dev.poll().grip == 1.0
+    pad.axes[pg.CONTROLLER_AXIS_TRIGGERRIGHT] = 0
+    assert dev.poll().grip == 0.0
+    pad.down.discard(pg.CONTROLLER_BUTTON_LEFTSHOULDER)
+    inp = dev.poll()
+    assert inp.takeover is False and inp.grip is None
+    pad.down.add(pg.CONTROLLER_BUTTON_A)
+    pad.down.add(pg.CONTROLLER_BUTTON_B)
+    assert dev.poll().events == ["save", "discard"]
+    assert dev.poll().events == []  # edges, not levels
+
+
+def test_session_takeover_and_grip_fields(tmp_path):
+    env = franka_sim.make("peg_insertion", action_mode="joint_pos")
+    learner = BiasedExpert(env)
+    fwd = np.array([1.0, 0, 0, 0, 0, 0])
+    inputs = ([TeleopInput()] * 3 + [TeleopInput(twist=fwd, takeover=True, grip=1.0)] + [TeleopInput(twist=fwd)] * 5
+              + [TeleopInput(takeover=False)] + [TeleopInput()] * 3 + [TeleopInput(events=["save"]),
+                                                                       TeleopInput(events=["quit"])])
+    with DemoWriter(tmp_path / "pad.hdf5", env) as w:
+        session = TeleopSession(env, ScriptedDevice(inputs), learner, w, obs_mode="privileged", realtime_factor=0,
+                                console_size=(48, 64), auto_takeover=False)
+        session.run(3)
+    ep = load_episode(tmp_path / "pad.hdf5", 0)
+    assert ep["actor"].tolist() == [ACTOR_LEARNER] * 3 + [ACTOR_HUMAN] * 6 + [ACTOR_LEARNER] * 4
+    assert ep["commands"]["gripper"][5] == 1.0
+    env.close()
+
+
+def test_rewind_retry_undo_and_views(tmp_path):
+    env = franka_sim.make("peg_insertion", action_mode="joint_pos")
+    learner = BiasedExpert(env)
+    fwd = np.array([1.0, 0, 0, 0, 0, 0])
+    steps = round(1 / env.control_dt)
+    n_run = steps + 6
+    inputs = ([TeleopInput(twist=fwd, takeover=True)] * n_run + [TeleopInput(events=["rewind"])]
+              + [TeleopInput(events=["view"]), TeleopInput(events=["pause"])]  # unpause
+              + [TeleopInput(twist=fwd)] * 3 + [TeleopInput(events=["save"])]
+              + [TeleopInput(events=["undo"])]
+              + [TeleopInput(twist=fwd)] * 3 + [TeleopInput(events=["retry"])]
+              + [TeleopInput(twist=fwd)] * 2 + [TeleopInput(events=["save"]), TeleopInput(events=["quit"])])
+    with DemoWriter(tmp_path / "rw.hdf5", env) as w:
+        session = TeleopSession(env, ScriptedDevice(inputs), learner, w, obs_mode="privileged", realtime_factor=0,
+                                console_size=(48, 64), auto_takeover=False)
+        assert session.run(5)["saved"] == 1
+        assert w.num_episodes == 1
+    assert session._cams != session.console_cameras
+    ep = load_episode(tmp_path / "rw.hdf5", 0)
+    assert len(ep["actions"]) == 3  # only post-retry steps (the retry poll steps too); the undone episode is gone
+    env.close()
+
+
+def test_rewind_restores_the_state():
+    env = franka_sim.make("peg_insertion", action_mode="joint_pos")
+    sess = TeleopSession(env, ScriptedDevice([]), BiasedExpert(env), None, obs_mode="privileged",
+                         realtime_factor=0, console_size=(48, 64), auto_takeover=False)
+    sess._last_info = {}
+    sess._start_episode()
+    for _ in range(12):
+        sess._step(TeleopInput(twist=np.array([1.0, 0, 0, 0, 0, 0])))
+        if len(sess.ep) == 8:
+            q8 = env.sim.read("qpos").copy()
+    sess._rewind(4)
+    assert len(sess.ep) == 8 and len(sess.ep.states["qpos"]) == 8 and sess.paused
+    np.testing.assert_allclose(env.sim.read("qpos"), q8, atol=1e-6)
+    env.close()

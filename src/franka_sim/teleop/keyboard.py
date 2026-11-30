@@ -46,13 +46,14 @@ MOTION_KEYS = {
 EVENT_KEYS = {
     "space": "grip", "tab": "toggle", "return": "toggle", "p": "pause", "y": "save", "n": "discard",
     "backspace": "discard", "escape": "quit", "[": "slower", "]": "faster", "m": "frame",
+    "z": "rewind", "t": "retry", "u": "undo", "v": "view", "c": "slowmo",
 }
 # Motion legend per operator frame (``teleop.base``), then the shared line.
 MOTION_LEGEND = {
     "world": "WORLD axes: W/S +x/-x  A/D +y/-y  R/F up/down  Q/E spin  I/K pitch  J/L roll  M: heading  Shift fine",
     "heading": "HEADING axes: W/S fwd/back  A/D left/right  R/F up/down  Q/E spin  I/K pitch  J/L roll  M: world",
 }
-LEGEND_TAIL = "Space gripper   Tab take over / hand back   P pause   Y save   N reject   [ ] speed   Esc quit"
+LEGEND_TAIL = "Space gripper   Tab take over / hand back   P pause   Y save   N reject   [ ] speed   Z rewind 1 s   T retry   U undo last save   V views   C slow-mo   Esc quit"
 
 
 def keys_to_twist(pressed: set[str]) -> np.ndarray:

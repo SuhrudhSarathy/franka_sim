@@ -114,6 +114,20 @@ class DemoWriter:
         self.file.flush()
         return name
 
+    def pop(self) -> bool:
+        """Delete the most recently written episode (``False`` if there is none)."""
+        if self.num_episodes == 0:
+            return False
+        name = f"demo_{self.num_episodes - 1}"
+        steps = int(self.data[name].attrs["num_samples"])
+        del self.data[name]
+        self.num_episodes -= 1
+        self.total_steps -= steps
+        self.data.attrs["num_episodes"] = self.num_episodes
+        self.data.attrs["total_steps"] = self.total_steps
+        self.file.flush()
+        return True
+
     def close(self) -> None:
         self.file.close()
 

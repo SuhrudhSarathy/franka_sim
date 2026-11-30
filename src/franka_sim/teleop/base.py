@@ -26,6 +26,12 @@ Events (strings):
 ``quit``    stop the session (the current episode is dropped)
 ``frame``   switch to the next operator frame
 ``faster``  / ``slower``: scale the teleop speed
+``speed``   cycle the teleop speed (x0.5, x1, x2)
+``rewind``  step back about 1 s (the recording is cut there, the sim is paused to reposition)
+``retry``   throw the recording away and restart the same episode (same layout)
+``undo``    delete the last *saved* episode from the file
+``view``    show the next cameras in the console panes
+``slowmo``  toggle slow motion (devices with a hold button use ``TeleopInput.slowmo`` instead)
 ========== =====================================================================================
 """
 
@@ -35,7 +41,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-EVENTS = ("toggle", "grip", "pause", "save", "discard", "quit", "faster", "slower", "frame")
+EVENTS = ("toggle", "grip", "pause", "save", "discard", "quit", "faster", "slower", "frame",
+          "speed", "rewind", "retry", "undo", "view", "slowmo")
 TELEOP_FRAMES = ("world", "heading")
 
 
@@ -73,6 +80,9 @@ class TeleopInput:
     twist: np.ndarray = field(default_factory=lambda: np.zeros(6))  # each in [-1, 1]
     events: list[str] = field(default_factory=list)
     fine: bool = False  # precision mode: the session slows the twist down
+    takeover: bool | None = None  # held-state devices (gamepad L1): True = human drives, False = learner; None = no opinion
+    slowmo: bool = False  # held slow-motion button: the session runs at a fraction of its real-time pace
+    grip: float | None = None  # held-state gripper command (1 closed, 0 open) while the human drives; None = keep
 
     @property
     def moving(self) -> bool:

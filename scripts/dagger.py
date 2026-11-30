@@ -79,6 +79,10 @@ def run_teleop(args) -> None:
     env, learner, writer, out = build(args, num_envs=1)
     device = KeyboardTeleop(num_frames=len(args.console_cameras), frame_size=tuple(args.console_size),
                             title=f"franka-sim teleop: {args.task}")
+    if args.device == "gamepad":
+        from franka_sim.teleop import GamepadTeleop
+
+        device = GamepadTeleop(display=device)  # the console still shows the cameras (and takes keys)
 
     def report(k, ep, ok, saved):
         n_int = int(sum(ep.extras.get("intervention", [])))
@@ -87,7 +91,7 @@ def run_teleop(args) -> None:
 
     session = TeleopSession(env, device, learner, writer, obs_mode=args.obs_mode, mask_camera=args.mask_camera,
                             console_cameras=args.console_cameras, console_size=tuple(args.console_size),
-                            speed=args.speed, frame=args.frame, auto_takeover=not args.no_auto_takeover,
+                            speed=args.speed, frame=args.frame, auto_takeover=not args.no_auto_takeover and args.device != "gamepad",
                             scripted_labels=not args.no_scripted_labels, realtime_factor=args.realtime_factor,
                             confirm_end=args.confirm_end,
                             conditions=conditions_for(args.task), seed=args.seed, viewer=args.viewer,
@@ -145,6 +149,8 @@ def main() -> None:
     common.add_argument("--append", action="store_true", help="add to an existing --out file")
 
     t = sub.add_parser("teleop", parents=[common], help="human-gated DAgger / teleop demos")
+    t.add_argument("--device", choices=["keyboard", "gamepad"], default="keyboard",
+                   help="gamepad: PS5/SDL controller (L1 hold = intervene, R2 grip, Cross save, Circle discard)")
     t.add_argument("--console-cameras", nargs="*", default=["back", "wrist"])
     t.add_argument("--console-size", nargs=2, type=int, default=[300, 400])
     t.add_argument("--speed", type=float, default=0.15, help="teleop speed at full key press (m/s)")
