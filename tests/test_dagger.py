@@ -329,3 +329,26 @@ def test_rewind_restores_the_state():
     assert len(sess.ep) == 8 and len(sess.ep.states["qpos"]) == 8 and sess.paused
     np.testing.assert_allclose(env.sim.read("qpos"), q8, atol=1e-6)
     env.close()
+
+
+def test_episode_time_limit_discards_and_ignores_step_limit(tmp_path, monkeypatch):
+    """With ``max_episode_seconds`` the env's step limit is ignored; a timed-out episode is discarded."""
+    import franka_sim.dagger.session as sess
+
+    clock = {"t": 0.0}
+    monkeypatch.setattr(sess, "_now", lambda: clock["t"])
+    env = franka_sim.make("reach", action_mode="ee_pose", max_episode_steps=5)
+
+    class Ticking(ScriptedDevice):
+        def poll(self):
+            clock["t"] += 1.0  # one "second" per control step
+            return super().poll()
+
+    inputs = [TeleopInput()] * 14 + [TeleopInput(events=["quit"])]
+    with DemoWriter(tmp_path / "t.hdf5", env) as w:
+        session = TeleopSession(env, Ticking(inputs), None, w, realtime_factor=0, console_size=(48, 64),
+                                max_episode_seconds=10.0, scripted_labels=False)
+        session.run(5)
+    assert session.timeouts == 1 and session.discarded == 1 and session.saved == 0
+    assert session.ep.steps_since_success < 0 or len(session.ep) > 5  # ran past the 5-step limit
+    env.close()

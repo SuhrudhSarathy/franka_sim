@@ -182,8 +182,12 @@ uv run --extra teleop mjpython scripts/dagger.py teleop --task peg_insertion --v
 uv run --extra teleop python scripts/dagger.py teleop --task kitting --episodes 10
 ```
 
-The teleop console is a small window showing the `back` and `wrist` cameras, who is in control, the
-instruction and the progress. Click it to drive. Every motion pivots at the gripper tip. Two key
+The teleop console is a resizable window with a large gripper-camera view, `side` and `front` tiles
+(`--console-cameras`; single-target tasks also get a target-mask tile), who is in control, the instruction,
+a status card and a table of every keyboard and gamepad control. Click it to drive with the keyboard.
+Episodes get `--max-episode-time` (default 300 s, paused time excluded; the env's step limit no longer
+ends them) and are discarded when it runs out. When an episode ends the robot freezes until you save it
+(Y / Cross) or discard it (N / Circle); `--no-confirm-end` saves successes automatically. Every motion pivots at the gripper tip. Two key
 frames, switched with `M` (start with `--frame world|heading`):
 - **world** (default): W/S, A/D and R/F move along the fixed world axes.
 - **heading**: R/F is still world up/down, but forward/left turn with the gripper's yaw, so after a

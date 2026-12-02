@@ -4,7 +4,7 @@ Each run is one DAgger round and writes one HDF5 file (the usual demo format plu
 ``intervention`` and ``expert/*`` per step; see ``franka_sim.dagger``). Train on the union of all
 rounds, then run the next round with the new policy.
 
-Human-gated (HG-DAgger): the policy drives, you take over with the keyboard when it goes wrong::
+Human-gated (HG-DAgger): the policy drives, you take over (keyboard or --device gamepad) when it goes wrong::
 
     # macOS: --viewer needs mjpython; the teleop console works either way
     uv run --extra teleop --extra server mjpython scripts/dagger.py teleop --task peg_insertion \\
@@ -75,9 +75,10 @@ def build(args, num_envs: int):
 def run_teleop(args) -> None:
     from franka_sim.dagger.session import TeleopSession
     from franka_sim.teleop import KeyboardTeleop
+    from franka_sim.teleop.base import pane_sizes
 
     env, learner, writer, out = build(args, num_envs=1)
-    device = KeyboardTeleop(num_frames=len(args.console_cameras), frame_size=tuple(args.console_size),
+    device = KeyboardTeleop(panes=pane_sizes(tuple(args.console_size), len(args.console_cameras)),
                             title=f"franka-sim teleop: {args.task}")
     if args.device == "gamepad":
         from franka_sim.teleop import GamepadTeleop
@@ -91,13 +92,14 @@ def run_teleop(args) -> None:
 
     session = TeleopSession(env, device, learner, writer, obs_mode=args.obs_mode, mask_camera=args.mask_camera,
                             console_cameras=args.console_cameras, console_size=tuple(args.console_size),
+                            max_episode_seconds=args.max_episode_time or None,
                             speed=args.speed, frame=args.frame, auto_takeover=not args.no_auto_takeover and args.device != "gamepad",
                             scripted_labels=not args.no_scripted_labels, realtime_factor=args.realtime_factor,
                             confirm_end=args.confirm_end,
                             conditions=conditions_for(args.task), seed=args.seed, viewer=args.viewer,
                             on_episode=report)
-    print(f"{'HG-DAgger' if learner else 'teleop'} on {args.task}: focus the teleop window to drive "
-          f"(Tab takes over / hands back, Esc quits). Writing {out}", flush=True)
+    print(f"{'HG-DAgger' if learner else 'teleop'} on {args.task}: the console window lists every control "
+          f"(keyboard needs the window focused). Writing {out}", flush=True)
     try:
         summary = session.run(args.episodes)
     finally:
@@ -150,14 +152,22 @@ def main() -> None:
 
     t = sub.add_parser("teleop", parents=[common], help="human-gated DAgger / teleop demos")
     t.add_argument("--device", choices=["keyboard", "gamepad"], default="keyboard",
-                   help="gamepad: PS5/SDL controller (L1 hold = intervene, R2 grip, Cross save, Circle discard)")
-    t.add_argument("--console-cameras", nargs="*", default=["back", "wrist"])
-    t.add_argument("--console-size", nargs=2, type=int, default=[300, 400])
+                   help="gamepad: PS4/PS5 (SDL) controller; every control is listed in the console window")
+    t.add_argument("--console-cameras", nargs="+", default=["wrist", "side", "front"],
+                   help="console views: the first is the large main view, the others small tiles "
+                        "(single-target tasks also get a target-mask tile)")
+    t.add_argument("--console-size", nargs=2, type=int, metavar=("H", "W"), default=[480, 640],
+                   help="height and width of the main view (tiles are about half); the window scales to fit the screen")
+    t.add_argument("--max-episode-time", type=float, default=300.0, metavar="SECONDS",
+                   help="wall-clock budget per episode (paused time excluded); the env's step limit no longer "
+                        "ends episodes, and one that runs out of time is discarded. 0: use the env's step limit")
     t.add_argument("--speed", type=float, default=0.15, help="teleop speed at full key press (m/s)")
     t.add_argument("--frame", choices=["world", "heading"], default="world",
                    help="initial key frame: fixed world axes, or turning with the gripper's yaw (M switches)")
-    t.add_argument("--confirm-end", action="store_true",
-                   help="episodes end only on Y (save) or N (reject); at success / time limit the robot waits")
+    t.add_argument("--confirm-end", action=argparse.BooleanOptionalAction, default=True,
+                   help="when an episode ends (success, wrong target) the robot freezes until you save it "
+                        "(Y / Cross) or discard it (N / Circle); --no-confirm-end saves successes automatically. "
+                        "Running out of --max-episode-time always discards")
     t.add_argument("--realtime-factor", type=float, default=1.0, help="<1 slows the clock (slow policies)")
     t.add_argument("--no-auto-takeover", action="store_true", help="only Tab takes control")
     t.add_argument("--no-scripted-labels", action="store_true", help="do not record scripted expert labels")

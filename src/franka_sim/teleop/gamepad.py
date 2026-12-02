@@ -116,7 +116,7 @@ class GamepadTeleop(TeleopDevice):
 
     def show(self, frames, hud) -> None:
         if self.display is not None:
-            self.display.show(frames, hud)
+            self.display.show(frames, {**hud, "gamepad": True})
 
     def close(self) -> None:
         if self.display is not None:

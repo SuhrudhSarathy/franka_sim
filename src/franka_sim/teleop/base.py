@@ -46,6 +46,15 @@ EVENTS = ("toggle", "grip", "pause", "save", "discard", "quit", "faster", "slowe
 TELEOP_FRAMES = ("world", "heading")
 
 
+def pane_sizes(main: tuple[int, int], num_cameras: int) -> list[tuple[int, int]]:
+    """``(height, width)`` of every console pane: the main view, the other cameras' tiles and one
+    more tile (the target mask, shown only for single-target tasks). Tiles are about half the main
+    view, so two stacked tiles line up with it."""
+    h, w = main
+    tile = (max(1, round(h * 0.49)), max(1, round(w * 0.4625)))
+    return [(h, w), *[tile] * max(num_cameras - 1, 0), tile]
+
+
 def _quat_to_mat(q) -> np.ndarray:
     import mujoco
 

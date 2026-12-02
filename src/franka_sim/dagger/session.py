@@ -34,12 +34,18 @@ from franka_sim.dagger.collect import (
 )
 from franka_sim.scene import CAMERAS
 from franka_sim.recording import STATE_FIELDS, EpisodeBuffer
-from franka_sim.teleop.base import TELEOP_FRAMES, TeleopDevice, twist_to_world
+from franka_sim.teleop.base import TELEOP_FRAMES, TeleopDevice, pane_sizes, twist_to_world
 
 LEARNER, HUMAN = "LEARNER", "HUMAN"
 SLOWMO = 0.25  # pace multiplier while slow motion is on
 SPEEDS = (0.5, 1.0, 2.0)
 REWIND_SECONDS = 1.0
+NOTICE_SECONDS = 2.5  # how long a one-line message ("saved", "time is up", ...) stays on the console
+MASK_COLORS = ((24, 27, 36), (255, 205, 40))  # target mask tile: background, target
+
+
+def _now() -> float:
+    return time.perf_counter()
 
 
 class TeleopSession:
@@ -52,8 +58,14 @@ class TeleopSession:
         learner: benchmark-style policy, or ``None`` for pure teleop.
         writer: a ``DemoWriter`` (``None``: nothing is saved).
         obs_mode / mask_camera: the learner's observation protocol (see ``policy_observation``).
-        console_cameras: cameras streamed to the device's console.
-        console_size: ``(height, width)`` of those frames.
+        console_cameras: cameras streamed to the device's console: the first is the large main view
+            (the gripper camera), the rest are small tiles. For single-target tasks a tile with the
+            target mask (from ``mask_camera``, ``top`` if unset) is added.
+        console_size: ``(height, width)`` of the main view; the tiles are about half that size
+            (``teleop.base.pane_sizes``).
+        max_episode_seconds: wall-clock budget of one episode (paused time does not count). When set,
+            the env's step limit no longer ends episodes; an episode that runs out of time is
+            discarded and the next one starts. ``None``: episodes end at the env's step limit.
         speed: operator translation speed at full deflection (m/s); ``rot_speed`` in rad/s.
         frame: initial operator frame of the device's twist, ``"world"`` or ``"heading"`` (see
             ``teleop.base``); the ``frame`` event (key M) switches between them.
@@ -72,8 +84,8 @@ class TeleopSession:
     """
 
     def __init__(self, env, device: TeleopDevice, learner=None, writer=None, *, obs_mode: str = "vision",
-                 mask_camera: str | None = None, console_cameras=("back", "wrist"),
-                 console_size: tuple[int, int] = (300, 400), speed: float = 0.15, rot_speed: float = 1.0,
+                 mask_camera: str | None = None, console_cameras=("wrist", "side", "front"),
+                 console_size: tuple[int, int] = (480, 640), max_episode_seconds: float | None = None, speed: float = 0.15, rot_speed: float = 1.0,
                  frame: str = "world", auto_takeover: bool = True, scripted_labels: bool = True, realtime_factor: float = 1.0,
                  post_success_steps: int = 10, keep_failures: bool = True, confirm_end: bool = False,
                  conditions: Callable[[int], dict] | list[dict] | None = None, seed: int = 0,
@@ -83,6 +95,7 @@ class TeleopSession:
         self.env, self.device, self.learner, self.writer = env, device, learner, writer
         self.obs_mode, self.mask_camera = obs_mode, mask_camera
         self.console_cameras, self.console_size = tuple(console_cameras), tuple(console_size)
+        self.max_episode_seconds = max_episode_seconds or None
         self.speed, self.rot_speed, self.speed_scale = speed, rot_speed, 1.0
         if frame not in TELEOP_FRAMES:
             raise ValueError(f"unknown teleop frame {frame!r}; expected one of {TELEOP_FRAMES}")
@@ -112,8 +125,13 @@ class TeleopSession:
         self._saved_ok: list[bool] = []  # success flag of every episode in the file, for ``undo``
         self._cams = self.console_cameras
         self.successes = 0
+        self.timeouts = 0
         self.learner_ms = 0.0
         self._held_slowmo = False
+        self._ep_time = 0.0  # active (unpaused) wall-clock seconds of the current episode
+        self._notice: tuple[str, float] | None = None
+        self._saved_last = False
+        self._target = 0  # episodes to save in this run (for the console)
 
     # ------------------------------------------------------------------------------------------
     def _options(self, k: int) -> dict:
@@ -122,7 +140,11 @@ class TeleopSession:
         c = self.conditions
         return dict(c(k) if callable(c) else c[k % len(c)])
 
+    def _say(self, text: str) -> None:
+        self._notice = (text, _now() + NOTICE_SECONDS)
+
     def _start_episode(self):
+        self._ep_time = 0.0
         k = self.episodes_started
         self.episodes_started += 1
         opts = self._options(k)
@@ -162,6 +184,7 @@ class TeleopSession:
         if saved and self.writer is not None:
             self.writer.write(ep, ok)
             self._saved_ok.append(ok)
+        self._saved_last = saved
         if saved:
             self.saved += 1
             self.successes += int(ok)
@@ -182,24 +205,45 @@ class TeleopSession:
         a[6] = self.grip
         return a
 
+    def _mask_tile(self, size: tuple[int, int]):
+        """RGB image of the target mask for the console, or ``None`` for tasks without one."""
+        mask = self.env.render_target_mask(self.mask_camera or "top", height=size[0], width=size[1])
+        if mask is None:
+            return None
+        bg, fg = (np.asarray(c, dtype=np.uint8) for c in MASK_COLORS)
+        return np.where(mask[..., None] > 0, fg, bg)
+
     def _show(self, paused: bool) -> None:
         env = self.env
-        h, w = self.console_size
-        frames = [env.render(cam, height=h, width=w) for cam in self._cams]
-        ep, n = self.ep, env.task.num_steps
+        sizes = pane_sizes(self.console_size, len(self._cams))
+        tile = sizes[-1]
+        frames = [env.render(cam, height=sizes[i][0], width=sizes[i][1]) for i, cam in enumerate(self._cams)]
+        labels = list(self._cams)
+        mask = self._mask_tile(tile)
+        if mask is not None:
+            frames.append(mask)
+            labels.append("mask:" + (self.mask_camera or "top") + (":policy" if self.mask_camera else ""))
+        ep = self.ep
         info = self._last_info
         mode = "PAUSED" if paused else "SAVE? Y / N" if self.awaiting else self.control
-        status = (f"episode {self.episodes_started}  step {len(ep)}/{env.max_episode_steps}  "
-                  f"progress {int(info.get('progress', 0))}/{n}  "
-                  f"{'SUCCESS' if ep.steps_since_success >= 0 else ''}{'WRONG TARGET' if self.ep_wrong else ''}")
-        detail = (f"saved {self.saved} ({self.successes} ok)  discarded {self.discarded}  "
-                  f"interventions {self.interventions}  speed x{self.speed_scale:.2f}  frame {self.frame}  "
-                  f"gripper {'closed' if self.grip > 0.5 else 'open'}"
-                  + ("  SLOW-MO" if self.slowmo or self._held_slowmo else "")
-                  + (f"  learner {self.learner_ms:.0f} ms" if self.learner is not None else ""))
-        self.device.show(frames, {"mode": mode, "status": status, "instruction": ep.instruction,
-                                  "detail": detail, "cameras": list(self._cams),
-                                  "frame": self.frame})
+        left = None
+        if self.max_episode_seconds:
+            left = max(0.0, self.max_episode_seconds - self._ep_time)
+        notice = self._notice[0] if self._notice and self._notice[1] > _now() else ""
+        self.device.show(frames, {
+            "mode": mode, "instruction": ep.instruction, "labels": labels, "frame": self.frame,
+            "episode": self.episodes_started, "target": self._target, "step": len(ep),
+            "max_steps": None if self.max_episode_seconds else int(env.max_episode_steps),
+            "progress": int(info.get("progress", 0)), "num_steps": int(env.task.num_steps),
+            "success": ep.steps_since_success >= 0, "wrong": bool(self.ep_wrong),
+            "time_left": left, "time_limit": self.max_episode_seconds,
+            "saved": self.saved, "successes": self.successes, "discarded": self.discarded,
+            "timeouts": self.timeouts, "interventions": self.interventions, "speed": self.speed_scale,
+            "gripper": "closed" if self.grip > 0.5 else "open",
+            "slowmo": bool(self.slowmo or self._held_slowmo),
+            "learner_ms": self.learner_ms if self.learner is not None else None,
+            "auto_takeover": self.auto_takeover, "notice": notice,
+        })
 
     def _sync_viewer(self) -> bool:
         if self._viewer is None:
@@ -224,10 +268,11 @@ class TeleopSession:
         self.paused = False
         self._held_slowmo = False
         self._last_info = {}
+        self._target = num_episodes
         self._start_episode()
         try:
             while self.saved < num_episodes:
-                t0 = time.perf_counter()
+                t0 = _now()
                 inp = self.device.poll()
                 end, save = False, True
                 for ev in inp.events:
@@ -251,14 +296,15 @@ class TeleopSession:
                         self.speed_scale = nxt[0] if nxt else SPEEDS[0]
                     elif ev == "slowmo":
                         self.slowmo = not self.slowmo
-                    elif ev == "view":
-                        self._cams = tuple(CAMERAS[(CAMERAS.index(c) + 1) % len(CAMERAS)] if c in CAMERAS else CAMERAS[0]
-                                           for c in self._cams)
+                    elif ev == "view":  # the main (first) camera stays; the tiles move on to the next cameras
+                        self._cams = (self._cams[0], *(CAMERAS[(CAMERAS.index(c) + 1) % len(CAMERAS)]
+                                                       if c in CAMERAS else CAMERAS[0] for c in self._cams[1:]))
                     elif ev == "rewind":
                         self._rewind(max(1, round(REWIND_SECONDS / env.control_dt)))
                     elif ev == "retry":
                         self.episodes_started -= 1  # same seed and options: the same layout again
                         self._start_episode()
+                        self._say("Retrying the same layout")
                     elif ev == "undo":
                         self._undo()
                     elif ev in ("save", "discard"):
@@ -267,6 +313,7 @@ class TeleopSession:
                     return self.summary()
                 if end:
                     self._end_episode(save)
+                    self._say("Episode saved" if self._saved_last else "Episode discarded")
                     if self.saved >= num_episodes:
                         break
                     self._start_episode()
@@ -283,16 +330,18 @@ class TeleopSession:
                     self.grip = float(inp.grip)
                 self._step(inp)
                 self._show(paused=False)
-                ep = self.ep
+                ep, new_episode = self.ep, False
                 done = (ep.steps_since_success >= self.post_success_steps or self.ep_wrong
-                        or len(ep) >= env.max_episode_steps)
+                        or (not self.max_episode_seconds and len(ep) >= env.max_episode_steps))
                 if done and self.confirm_end:
                     self.awaiting = True  # frozen until the operator presses Y or N
                 elif done:
                     self._end_episode(save=True)
+                    self._say("Episode saved" if self._saved_last else "Episode discarded")
                     if self.saved >= num_episodes:
                         break
                     self._start_episode()
+                    new_episode = True
                 self._held_slowmo = inp.slowmo
                 if self.slowmo or inp.slowmo:
                     base = self.realtime_factor if self.realtime_factor > 0 else 1.0
@@ -300,7 +349,14 @@ class TeleopSession:
                 else:
                     wait = dt_wall
                 if wait:
-                    time.sleep(max(0.0, wait - (time.perf_counter() - t0)))
+                    time.sleep(max(0.0, wait - (_now() - t0)))
+                if not new_episode and not self.awaiting:  # the episode's clock: paused time does not count
+                    self._ep_time += _now() - t0
+                    if self.max_episode_seconds and self._ep_time >= self.max_episode_seconds:
+                        self.timeouts += 1  # out of time: drop the episode (a new layout comes next)
+                        self._end_episode(save=False)
+                        self._say(f"Time is up ({self.max_episode_seconds / 60:.0f} min): episode discarded")
+                        self._start_episode()
         finally:
             if self._viewer is not None:
                 self._viewer.close()
@@ -339,6 +395,7 @@ class TeleopSession:
         if self.learner is not None:
             self.learner.reset(np.array([0]), self._policy_obs())
         self.paused = True
+        self._say("Rewound 1 s: reposition, then resume")
 
     def _undo(self) -> None:
         """Delete the last saved episode from the file."""
@@ -347,6 +404,7 @@ class TeleopSession:
         ok = self._saved_ok.pop()
         self.saved -= 1
         self.successes -= int(ok)
+        self._say("Last saved episode deleted")
 
     def _step(self, inp) -> None:
         env, ep = self.env, self.ep
